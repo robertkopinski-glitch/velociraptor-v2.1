@@ -208,9 +208,13 @@ class LimitService : LifecycleService() {
         val speedLimitInactive = speedLimitJob == null || !speedLimitJob!!.isActive
         val showLimits = PrefUtils.getShowLimits(this@LimitService)
         val farFromLastLocation = lastLocationWithFetchAttempt == null ||
-                location.distanceTo(lastLocationWithFetchAttempt!!) > 10
+                location.distanceTo(lastLocationWithFetchAttempt!!) > 30
 
-        if (speedLimitInactive && !isLimitHidden && showLimits && farFromLastLocation) {
+        val enoughTimeElapsed = lastLocationWithFetchAttempt == null ||
+                location.elapsedRealtimeNanos -
+                lastLocationWithFetchAttempt!!.elapsedRealtimeNanos >= 3_000_000_000L       
+
+        if (speedLimitInactive && !isLimitHidden && showLimits && farFromLastLocation && enoughTimeElapsed) {
             speedLimitJob = lifecycleScope.launch {
                 try {
                     val limitResponse = withContext(Dispatchers.IO) {

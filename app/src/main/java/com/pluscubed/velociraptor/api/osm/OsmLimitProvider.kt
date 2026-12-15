@@ -48,7 +48,7 @@ class OsmLimitProvider(
             defaultRequest {
                 contentType(ContentType.Application.Json)
                 url(ENDPOINT_URL)
-                header("User-Agent", "VelociraptorV2/${BuildConfig.VERSION_NAME}")
+                header("User-Agent", "VelociraptorCustom/2.1 (+https://github.com/robertkopinski-glitch/velociraptor-v2.1)")
             }
             HttpResponseValidator {
                 validateResponse {
