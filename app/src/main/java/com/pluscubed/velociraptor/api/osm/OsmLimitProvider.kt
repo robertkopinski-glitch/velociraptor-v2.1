@@ -247,7 +247,7 @@ class OsmLimitProvider(
     }
 
     companion object {
-        const val ENDPOINT_URL = "https://overpass.kumi.systems/api/"
+        const val ENDPOINT_URL = "https://overpass.private.coffee/api/"
         const val OSM_RADIUS = 15
         const val ROADNAME_DELIM = "`"
     }
