@@ -47,7 +47,6 @@ class OsmLimitProvider(
     private fun buildHttpClient(): HttpClient {
         val client = HttpClient(CIO) {
             defaultRequest {
-                contentType(ContentType.Application.Json)
                 url(ENDPOINT_URL)
                 header("User-Agent", "VelociraptorCustom/2.1 (+https://github.com/robertkopinski-glitch/velociraptor-v2.1)")
             }
@@ -70,7 +69,7 @@ class OsmLimitProvider(
                 })
             }
             install(HttpTimeout) {
-                requestTimeoutMillis = 15000
+                requestTimeoutMillis = 45000
             }
             if (BuildConfig.DEBUG) {
                 install(Logging) {
@@ -93,7 +92,7 @@ class OsmLimitProvider(
     private fun buildQueryBody(location: Location): String {
         val latitude = String.format(Locale.ROOT, "%.5f", location.latitude)
         val longitude = String.format(Locale.ROOT, "%.5f", location.longitude)
-        return ("[out:json];" +
+        return ("[out:json][timeout:25];" +
                 "way(around:" + OSM_RADIUS + ","
                 + latitude + ","
                 + longitude +
