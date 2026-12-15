@@ -1,3 +1,4 @@
+
 package com.pluscubed.velociraptor.limit
 
 import android.annotation.SuppressLint
@@ -87,7 +88,8 @@ class LimitService : LifecycleService() {
                 isLimitHidden = intent.getBooleanExtra(EXTRA_HIDE_LIMIT, false)
                 speedLimitView?.hideLimit(isLimitHidden)
                 if (isLimitHidden) {
-                    currentLimitResponse = null;
+                    speedLimitJob?.cancel()
+                    currentLimitResponse = null
                 }
             }
 
@@ -116,7 +118,7 @@ class LimitService : LifecycleService() {
 
         val locationRequest = LocationRequest()
         locationRequest.interval = 1000
-        locationRequest.fastestInterval = 0
+        locationRequest.fastestInterval = 1000
         locationRequest.priority = LocationRequest.PRIORITY_HIGH_ACCURACY
 
         locationCallback = object : LocationCallback() {
@@ -138,7 +140,6 @@ class LimitService : LifecycleService() {
     }
 
     private fun forceRefetch() {
-        // Force refetch
         speedLimitJob?.cancel()
         lastLocationWithFetchAttempt = null
     }
@@ -154,12 +155,13 @@ class LimitService : LifecycleService() {
 
         NotificationUtils.initChannels(this)
         val notification = NotificationCompat.Builder(this, NotificationUtils.CHANNEL_RUNNING)
-                .setContentTitle(getString(R.string.notif_title))
-                .setContentText(getString(R.string.notif_content))
-                .setPriority(Notification.PRIORITY_MIN)
-                .setSmallIcon(R.drawable.ic_speedometer_notif)
-                .setContentIntent(pendingIntent)
-                .build()
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText(getString(R.string.notif_content))
+            .setPriority(Notification.PRIORITY_MIN)
+            .setSmallIcon(R.drawable.ic_speedometer_notif)
+            .setContentIntent(pendingIntent)
+            .build()
+
         startForeground(NOTIFICATION_FOREGROUND, notification)
     }
 
@@ -191,12 +193,9 @@ class LimitService : LifecycleService() {
             dismissWarningNotification(R.string.location_settings_warning)
         }
 
-        val isConnected = Utils.isNetworkConnected(this)
-        if (!isConnected) {
-            showWarningNotification(R.string.network_warning)
-        } else {
-            dismissWarningNotification(R.string.network_warning)
-        }
+        // Offline mode does not require an internet connection.
+        dismissWarningNotification(R.string.network_warning)
+
         return true
     }
 
@@ -205,37 +204,45 @@ class LimitService : LifecycleService() {
         updateSpeedometer(location)
         updateDebuggingText(location, null, null)
 
-        val speedLimitInactive = speedLimitJob == null || !speedLimitJob!!.isActive
+        val speedLimitInactive =
+            speedLimitJob == null || !speedLimitJob!!.isActive
+
         val showLimits = PrefUtils.getShowLimits(this@LimitService)
-        val farFromLastLocation = lastLocationWithFetchAttempt == null ||
-                location.distanceTo(lastLocationWithFetchAttempt!!) > 30
 
-        val enoughTimeElapsed = lastLocationWithFetchAttempt == null ||
-                location.elapsedRealtimeNanos -
-                lastLocationWithFetchAttempt!!.elapsedRealtimeNanos >= 3_000_000_000L       
-
-        if (speedLimitInactive && !isLimitHidden && showLimits && farFromLastLocation && enoughTimeElapsed) {
+        if (speedLimitInactive && !isLimitHidden && showLimits) {
             speedLimitJob = lifecycleScope.launch {
                 try {
                     val limitResponse = withContext(Dispatchers.IO) {
                         limitFetcher!!.getSpeedLimit(location)
                     }
 
-                    if (!limitResponse.isEmpty) {
-                        currentLimitResponse = limitResponse
-                        updateLimitView(true)
+                    currentLimitResponse = if (
+                        !limitResponse.isEmpty &&
+                        limitResponse.speedLimit > 0 &&
+                        limitResponse.error == null
+                    ) {
+                        limitResponse
                     } else {
-                        updateLimitView(false)
+                        null
                     }
+
+                    updateLimitView(true)
+                    updateSpeedometer(lastLocationWithSpeed ?: location)
 
                     updateDebuggingText(location, limitResponse, null)
 
                     lastLocationWithFetchAttempt = location
+
                 } catch (ignore: CancellationException) {
+                    throw ignore
+
                 } catch (e: Exception) {
                     Timber.d(e)
 
+                    currentLimitResponse = null
+
                     updateLimitView(false)
+                    updateSpeedometer(lastLocationWithSpeed ?: location)
                     updateDebuggingText(location, null, e)
 
                     lastLocationWithFetchAttempt = location
@@ -257,7 +264,9 @@ class LimitService : LifecycleService() {
         var text = "Location: $location\n"
 
         if (lastLocationWithFetchAttempt != null) {
-            text += "Time since: " + (System.currentTimeMillis() - lastLocationWithFetchAttempt!!.time) + "\n"
+            text += "Time since: " +
+                (System.currentTimeMillis() - lastLocationWithFetchAttempt!!.time) +
+                "\n"
         }
 
         if (error == null && limitResponse != null) {
@@ -268,20 +277,27 @@ class LimitService : LifecycleService() {
 
         text += debuggingRequestInfo
         text += "\n\nYou can turn off this window in the Velociraptor app"
+
         speedLimitView?.setDebuggingText(text)
     }
 
     private fun updateLimitView(success: Boolean) {
         var text = "--"
         val speedLimit = getCurrentSpeedLimit()
+
         if (speedLimit != -1) {
             text = convertToUiSpeed(speedLimit).toString()
+
             if (!success) {
                 text = "($text)"
             }
 
-            val provider = currentLimitResponse?.origin ?: LimitResponse.ORIGIN_INVALID
-            val providerString = LimitResponse.getLimitProviderString(provider)
+            val provider =
+                currentLimitResponse?.origin ?: LimitResponse.ORIGIN_INVALID
+
+            val providerString =
+                LimitResponse.getLimitProviderString(provider)
+
             speedLimitView?.setLimit(text, providerString)
         } else {
             speedLimitView?.setLimit(text, "")
@@ -294,18 +310,30 @@ class LimitService : LifecycleService() {
         }
 
         val metersPerSeconds = location.speed
-        val kmhSpeed = (metersPerSeconds.toDouble() * 60.0 * 60.0 / 1000).roundToInt()
-        val speedometerPercentage = (kmhSpeed.toFloat() / 240 * 100).roundToInt()
 
-        val percentToleranceFactor = 1 + PrefUtils.getSpeedingPercent(this).toFloat() / 100
-        val constantTolerance = PrefUtils.getSpeedingConstant(this)
+        val kmhSpeed =
+            (metersPerSeconds.toDouble() * 60.0 * 60.0 / 1000).roundToInt()
+
+        val speedometerPercentage =
+            (kmhSpeed.toFloat() / 240 * 100).roundToInt()
+
+        val percentToleranceFactor =
+            1 + PrefUtils.getSpeedingPercent(this).toFloat() / 100
+
+        val constantTolerance =
+            PrefUtils.getSpeedingConstant(this)
 
         val currentSpeedLimit = getCurrentSpeedLimit()
-        val percentToleratedLimit = (currentSpeedLimit * percentToleranceFactor).toInt()
+
+        val percentToleratedLimit =
+            (currentSpeedLimit * percentToleranceFactor).toInt()
+
         val warningLimit = if (PrefUtils.getToleranceMode(this)) {
             percentToleratedLimit + constantTolerance
         } else {
-            percentToleratedLimit.coerceAtMost(currentSpeedLimit + constantTolerance)
+            percentToleratedLimit.coerceAtMost(
+                currentSpeedLimit + constantTolerance
+            )
         }
 
         if (currentSpeedLimit != -1 && kmhSpeed > warningLimit) {
@@ -316,7 +344,10 @@ class LimitService : LifecycleService() {
 
             if (speedingStartTimestamp == -1L) {
                 speedingStartTimestamp = currentTimeMillis
-            } else if (currentTimeMillis > speedingStartTimestamp + 2000L && beepEnabled) {
+            } else if (
+                currentTimeMillis > speedingStartTimestamp + 2000L &&
+                beepEnabled
+            ) {
                 Utils.playBeeps()
                 speedingStartTimestamp = java.lang.Long.MAX_VALUE - 2000L
             }
@@ -325,23 +356,30 @@ class LimitService : LifecycleService() {
             speedingStartTimestamp = -1
         }
 
-        speedLimitView?.setSpeed(convertToUiSpeed(kmhSpeed), speedometerPercentage)
+        speedLimitView?.setSpeed(
+            convertToUiSpeed(kmhSpeed),
+            speedometerPercentage
+        )
 
         lastLocationWithSpeed = location
     }
 
-    private fun getCurrentSpeedLimit() = currentLimitResponse?.speedLimit ?: -1
+    private fun getCurrentSpeedLimit() =
+        currentLimitResponse?.speedLimit ?: -1
 
     private fun convertToUiSpeed(kmhSpeed: Int): Int {
         var speed = kmhSpeed
+
         if (!PrefUtils.getUseMetric(this)) {
             speed = Utils.convertKmhToMph(speed)
         }
+
         return speed
     }
 
     private fun showWarningNotification(stringRes: Int) {
         val notificationIntent = Intent(this, SettingsActivity::class.java)
+
         val pendingIntent = PendingIntent.getActivity(
             this,
             PENDING_SETTINGS,
@@ -350,7 +388,9 @@ class LimitService : LifecycleService() {
         )
 
         NotificationUtils.initChannels(this)
+
         val notificationText = getString(stringRes)
+
         val notification = NotificationCompat.Builder(this, NotificationUtils.CHANNEL_WARNINGS)
             .setContentTitle(getString(R.string.warning_notif_title))
             .setContentText(notificationText)
@@ -360,12 +400,16 @@ class LimitService : LifecycleService() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(notificationText))
             .build()
 
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager =
+            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
         manager.notify(stringRes, notification)
     }
 
     private fun dismissWarningNotification(stringRes: Int) {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager =
+            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
         manager.cancel(stringRes)
     }
 
@@ -375,19 +419,28 @@ class LimitService : LifecycleService() {
     }
 
     private fun onStop() {
+        speedLimitJob?.cancel()
+        currentLimitResponse = null
+
         if (fusedLocationClient != null) {
             try {
                 fusedLocationClient!!.removeLocationUpdates(locationCallback!!)
             } catch (ignore: SecurityException) {}
         }
 
-        if (speedLimitView != null) speedLimitView!!.stop()
+        if (speedLimitView != null) {
+            speedLimitView!!.stop()
+        }
+
         isRunning = false
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (speedLimitView != null) speedLimitView!!.changeConfig()
+
+        if (speedLimitView != null) {
+            speedLimitView!!.changeConfig()
+        }
     }
 
     companion object {
@@ -402,6 +455,7 @@ class LimitService : LifecycleService() {
         const val VIEW_FLOATING = 0
 
         const val EXTRA_HIDE_LIMIT = "com.pluscubed.velociraptor.HIDE_LIMIT"
+
         private const val NOTIFICATION_FOREGROUND = 303
     }
 }

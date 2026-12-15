@@ -1,3 +1,4 @@
+
 package com.pluscubed.velociraptor.api
 
 import java.util.*
@@ -39,11 +40,15 @@ data class LimitResponse(
     companion object {
         const val ORIGIN_INVALID = -1
         const val ORIGIN_OSM = 0
+        const val ORIGIN_OFFLINE_EXPLICIT = 1
+        const val ORIGIN_OFFLINE_DEFAULT = 2
 
         internal fun getLimitProviderString(origin: Int): String {
             val provider = when (origin) {
                 ORIGIN_OSM -> "OSM"
-                -1 -> "?"
+                ORIGIN_OFFLINE_EXPLICIT -> "OFFLINE"
+                ORIGIN_OFFLINE_DEFAULT -> "KRESZ"
+                ORIGIN_INVALID -> "?"
                 else -> origin.toString()
             }
             return provider
