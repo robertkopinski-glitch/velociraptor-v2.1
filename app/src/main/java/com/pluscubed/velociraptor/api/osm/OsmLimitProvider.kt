@@ -31,6 +31,7 @@ import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.io.IOException
 import java.util.Locale
+import io.ktor.client.statement.bodyAsText
 
 class OsmLimitProvider(
     private val context: Context,
@@ -52,7 +53,11 @@ class OsmLimitProvider(
             }
             HttpResponseValidator {
                 validateResponse {
-                    if (!it.status.isSuccess()) return@validateResponse
+                    if (!it.status.isSuccess()) {
+                        throw IOException(
+                            "HTTP ${it.status}: ${it.bodyAsText().take(2000)}"
+                        )
+                    }
                     updateEndpointTimeTaken(
                         (it.responseTime.timestamp - it.requestTime.timestamp).toInt(),
                         endpoint
