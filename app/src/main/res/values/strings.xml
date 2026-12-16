@@ -178,4 +178,7 @@
     <string name="speed_limit_info_explanation_desc">Coverage and accuracy vary. You can help contribute by adding or editing speed limit data.</string>
     <string name="permissions_explanation">To use Velociraptor, grant these permissions:</string>
 
+    <string name="widget_speed_limit">Velociraptor speed limit</string>
+    <string name="agama_widget_mode">AGAMA widget mode</string>
+    <string name="agama_widget_mode_description">Add the Velociraptor speed limit widget in AGAMA if your launcher supports Android app widgets. This mode hides the floating speed-limit sign on AGAMA only while a widget is installed. Other navigation apps retain their floating sign.</string>
 </resources>

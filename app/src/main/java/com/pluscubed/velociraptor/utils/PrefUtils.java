@@ -19,6 +19,7 @@ public abstract class PrefUtils {
     private static final String PREF_METRIC = "pref_metric";
     private static final String PREF_SIGN_STYLE = "pref_international";
     private static final String PREF_FLOATING_LOCATION = "pref_floating_location";
+    private static final String PREF_AGAMA_WIDGET_MODE = "pref_agama_widget_mode";
     private static final String PREF_TOLERANCE_PERCENT = "pref_overspeed";
     private static final String PREF_TOLERANCE_CONSTANT = "pref_tolerance_constant";
     private static final String PREF_TOLERANCE_MODE = "pref_tolerance_mode";
@@ -69,8 +70,16 @@ public abstract class PrefUtils {
         return getSharedPreferences(context).getInt(PREF_VERSION_CODE, 0);
     }
 
-    public static void setFloatingLocation(Context context, float screenYRatio, boolean left) {
-        edit(context).putString(PREF_FLOATING_LOCATION, left + "," + screenYRatio).apply();
+    public static void setFloatingLocation(Context context, float screenXRatio, float screenYRatio) {
+        edit(context).putString(PREF_FLOATING_LOCATION, screenXRatio + "," + screenYRatio).apply();
+    }
+
+    public static boolean isAgamaWidgetMode(Context context) {
+        return getSharedPreferences(context).getBoolean(PREF_AGAMA_WIDGET_MODE, false);
+    }
+
+    public static void setAgamaWidgetMode(Context context, boolean enabled) {
+        edit(context).putBoolean(PREF_AGAMA_WIDGET_MODE, enabled).apply();
     }
 
     public static String getFloatingLocation(Context context) {

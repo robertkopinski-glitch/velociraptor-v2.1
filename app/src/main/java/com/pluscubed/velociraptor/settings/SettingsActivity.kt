@@ -35,6 +35,7 @@ class SettingsActivity : AppCompatActivity() {
 
         private const val MENU_IMPORT_DATABASE = 9101
         private const val REQUEST_IMPORT_DATABASE = 9102
+        private const val MENU_AGAMA_WIDGET = 9103
     }
 
     private val permissionsFragment = PermissionsFragment()
@@ -154,6 +155,11 @@ class SettingsActivity : AppCompatActivity() {
             "Import offline database"
         ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
 
+        menu.add(Menu.NONE, MENU_AGAMA_WIDGET, Menu.NONE, R.string.agama_widget_mode)
+            .setCheckable(true)
+            .setChecked(PrefUtils.isAgamaWidgetMode(this))
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+
         return true
     }
 
@@ -162,6 +168,21 @@ class SettingsActivity : AppCompatActivity() {
 
             MENU_IMPORT_DATABASE -> {
                 showDatabaseDialog()
+                return true
+            }
+
+            MENU_AGAMA_WIDGET -> {
+                val enable = !PrefUtils.isAgamaWidgetMode(this)
+                PrefUtils.setAgamaWidgetMode(this, enable)
+                item.isChecked = enable
+                Utils.updateFloatingServicePrefs(this)
+                if (enable) {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.agama_widget_mode)
+                        .setMessage(R.string.agama_widget_mode_description)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
                 return true
             }
 

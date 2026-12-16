@@ -10,6 +10,9 @@ on:
       - '.github/workflows/release-builder.yml'
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Continuous Builder
@@ -17,24 +20,52 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v2
-          
+
       - name: Setup JDK
         uses: actions/setup-java@v3
-        with: 
+        with:
           distribution: 'zulu'
           java-version: '17'
-        
-      - name: Build APK
-        run: |
-          ./gradlew build --stacktrace
-          
-      - name: List build output
-        run: |
-          cd app/build/outputs/apk/release/
-          ls
 
-      - name: Upload APK
+      - name: Build APK
+        id: build
+        shell: bash
+        env:
+          SIGNING_ALLOWED: ${{ github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/offline-v') }}
+          SIGNING_KEY_B64: ${{ secrets.VELO_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.VELO_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$SIGNING_ALLOWED" != "true" || -z "$SIGNING_KEY_B64" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::notice::Validation only; permanent signing secrets are unavailable. No APK will be uploaded."
+            ./gradlew build --stacktrace
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          umask 077
+          KEYSTORE_FILE="$RUNNER_TEMP/velociraptor-release.p12"
+          trap 'rm -f -- "$KEYSTORE_FILE"' EXIT
+          printf '%s' "$SIGNING_KEY_B64" | base64 --decode > "$KEYSTORE_FILE"
+
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$KEYSTORE_FILE"
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_TYPE=PKCS12
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD="$SIGNING_PASSWORD"
+          export ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS_VELOCIRAPTOR=velociraptor
+          export ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD_VELOCIRAPTOR="$SIGNING_PASSWORD"
+
+          ./gradlew build --stacktrace
+
+          APK_SIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APK_SIGNER"
+          "$APK_SIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload permanently signed APK
+        if: steps.build.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Velociraptor-v3.1-offline
+          name: Velociraptor-v3.2-offline
           path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

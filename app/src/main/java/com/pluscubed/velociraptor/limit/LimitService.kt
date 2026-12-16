@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationManager
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
@@ -25,6 +26,7 @@ import com.pluscubed.velociraptor.settings.SettingsActivity
 import com.pluscubed.velociraptor.utils.NotificationUtils
 import com.pluscubed.velociraptor.utils.PrefUtils
 import com.pluscubed.velociraptor.utils.Utils
+import com.pluscubed.velociraptor.widget.SpeedLimitWidget
 import kotlinx.coroutines.*
 import timber.log.Timber
 import java.util.*
@@ -51,6 +53,9 @@ class LimitService : LifecycleService() {
     private var isRunning: Boolean = false
     private var isStartedFromNotification: Boolean = false
     private var isLimitHidden: Boolean = false
+    private var foregroundPackage: String? = null
+    private val widgetHandler = Handler(Looper.getMainLooper())
+    private val clearStaleWidget = Runnable { SpeedLimitWidget.publish(this, "--") }
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
@@ -84,12 +89,16 @@ class LimitService : LifecycleService() {
                 }
             }
 
+            if (intent.hasExtra(EXTRA_FOREGROUND_PACKAGE)) {
+                foregroundPackage = intent.getStringExtra(EXTRA_FOREGROUND_PACKAGE)
+            }
+
             if (intent.extras != null && intent.extras!!.containsKey(EXTRA_HIDE_LIMIT)) {
                 isLimitHidden = intent.getBooleanExtra(EXTRA_HIDE_LIMIT, false)
-                speedLimitView?.hideLimit(isLimitHidden)
                 if (isLimitHidden) {
                     speedLimitJob?.cancel()
                     currentLimitResponse = null
+                    updateLimitView()
                 }
             }
 
@@ -104,6 +113,7 @@ class LimitService : LifecycleService() {
             }
         }
 
+        applyLimitVisibility()
         if (isRunning || !prequisitesMet() || speedLimitView == null) {
             return super.onStartCommand(intent, flags, startId)
         }
@@ -208,9 +218,11 @@ class LimitService : LifecycleService() {
             speedLimitJob == null || !speedLimitJob!!.isActive
 
         val showLimits = PrefUtils.getShowLimits(this@LimitService)
+        val hasWidget = SpeedLimitWidget.hasWidgets(this)
+        applyLimitVisibility(hasWidget)
 
         val fetcher = limitFetcher
-        if (fetcher != null && speedLimitInactive && !isLimitHidden && showLimits) {
+        if (fetcher != null && speedLimitInactive && !isLimitHidden && (showLimits || hasWidget)) {
             speedLimitJob = lifecycleScope.launch {
                 try {
                     val limitResponse = withContext(Dispatchers.IO) {
@@ -282,10 +294,19 @@ class LimitService : LifecycleService() {
         speedLimitView?.setDebuggingText(text)
     }
 
+    private fun applyLimitVisibility(hasWidget: Boolean = SpeedLimitWidget.hasWidgets(this)) {
+        val agamaWidgetMode = PrefUtils.isAgamaWidgetMode(this) &&
+            foregroundPackage == SpeedLimitWidget.AGAMA_PACKAGE && hasWidget
+        speedLimitView?.hideLimit(isLimitHidden || agamaWidgetMode)
+    }
+
     private fun updateLimitView() {
         val speedLimit = getCurrentSpeedLimit()
-        val text = if (speedLimit > 0) convertToUiSpeed(speedLimit).toString() else "--"
+        val text = if (speedLimit > 0 && !isLimitHidden) convertToUiSpeed(speedLimit).toString() else "--"
         speedLimitView?.setLimit(text)
+        SpeedLimitWidget.publish(this, text)
+        widgetHandler.removeCallbacks(clearStaleWidget)
+        if (text != "--") widgetHandler.postDelayed(clearStaleWidget, 5000L)
     }
 
     private fun updateSpeedometer(location: Location?) {
@@ -406,6 +427,8 @@ class LimitService : LifecycleService() {
         speedLimitJob?.cancel()
         speedLimitJob = null
         currentLimitResponse = null
+        widgetHandler.removeCallbacks(clearStaleWidget)
+        SpeedLimitWidget.publish(this, "--")
 
         // Close the old database off the UI thread after any in-flight lookup.
         val oldFetcher = limitFetcher
@@ -448,6 +471,7 @@ class LimitService : LifecycleService() {
         const val EXTRA_NOTIF_CLOSE = "com.pluscubed.velociraptor.EXTRA_NOTIF_CLOSE"
         const val EXTRA_CLOSE = "com.pluscubed.velociraptor.EXTRA_CLOSE"
         const val EXTRA_PREF_CHANGE = "com.pluscubed.velociraptor.EXTRA_PREF_CHANGE"
+        const val EXTRA_FOREGROUND_PACKAGE = "com.pluscubed.velociraptor.EXTRA_FOREGROUND_PACKAGE"
 
         const val EXTRA_VIEW = "com.pluscubed.velociraptor.EXTRA_VIEW"
         const val VIEW_FLOATING = 0

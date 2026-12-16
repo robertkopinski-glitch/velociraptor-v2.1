@@ -34,6 +34,9 @@ android {
                 storePassword RELEASE_STORE_PASSWORD
                 keyAlias RELEASE_KEY_ALIAS_VELOCIRAPTOR
                 keyPassword RELEASE_KEY_PASSWORD_VELOCIRAPTOR
+                if (project.hasProperty("RELEASE_STORE_TYPE")) {
+                    storeType RELEASE_STORE_TYPE
+                }
             }
         }
     }
@@ -43,8 +46,8 @@ android {
         applicationId "com.pluscubed.velociraptor"
         minSdk 23
         targetSdk 34
-        versionCode 61
-        versionName "3.1 - offline"
+        versionCode 62
+        versionName "3.2 - offline"
         vectorDrawables.useSupportLibrary = true
         manifestPlaceholders = [appName: "@string/app_name"]
 

@@ -78,5 +78,17 @@
                 android:resource="@xml/accessibility_service" />
         </service>
 
+        <receiver
+            android:name=".widget.SpeedLimitWidget"
+            android:exported="false"
+            android:label="@string/widget_speed_limit">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/speed_limit_widget_info" />
+        </receiver>
+
     </application>
 </manifest>

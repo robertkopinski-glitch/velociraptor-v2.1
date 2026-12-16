@@ -36,6 +36,7 @@ class FloatingView(private val service: LimitService) : LimitView {
     private var style: Int = 0
     private lateinit var floatingView: View
     private var debuggingText: TextView? = null
+    private var hideLimitRequested = false
 
     private val windowType: Int
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -109,8 +110,6 @@ class FloatingView(private val service: LimitService) : LimitView {
 
         floatingView.setOnTouchListener(FloatingOnTouchListener())
 
-        initMonitorPosition()
-
         val models = ArrayList<ArcProgressView.Model>()
         models.add(
             ArcProgressView.Model(
@@ -123,35 +122,49 @@ class FloatingView(private val service: LimitService) : LimitView {
         arcView.models = models
     }
 
+    private fun availablePositionRange(): Point {
+        val size = Point()
+        windowManager!!.defaultDisplay.getSize(size)
+        return Point(
+            (size.x - floatingView.width).coerceAtLeast(0),
+            (size.y - floatingView.height).coerceAtLeast(0)
+        )
+    }
+
     private fun initMonitorPosition() {
-        floatingView.viewTreeObserver.addOnGlobalLayoutListener(
+        val view = floatingView
+        view.viewTreeObserver.addOnGlobalLayoutListener(
             object : ViewTreeObserver.OnGlobalLayoutListener {
                 override fun onGlobalLayout() {
-                    val params = floatingView.layoutParams as WindowManager.LayoutParams
+                    view.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    if (view !== floatingView) return
 
-                    val split = PrefUtils.getFloatingLocation(service)
-                        .split(",".toRegex())
-                        .dropLastWhile { it.isEmpty() }
-                        .toTypedArray()
-                    val left = java.lang.Boolean.parseBoolean(split[0])
-                    val yRatio = java.lang.Float.parseFloat(split[1])
-
-                    val screenSize = Point()
-                    windowManager!!.defaultDisplay.getSize(screenSize)
-                    params.x = if (left) 0 else screenSize.x - floatingView.width
-                    params.y = (yRatio * screenSize.y + 0.5f).toInt()
+                    val params = view.layoutParams as? WindowManager.LayoutParams ?: return
+                    val split = PrefUtils.getFloatingLocation(service).split(",")
+                    val oldPosition = split.getOrNull(0)
+                    val xRatio = when (oldPosition) {
+                        "true" -> 0f
+                        "false" -> 1f
+                        else -> oldPosition?.toFloatOrNull() ?: 0f
+                    }.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+                    val yRatio = (split.getOrNull(1)?.toFloatOrNull() ?: 0f)
+                        .let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+                    val range = availablePositionRange()
+                    val isLegacy = oldPosition == "true" || oldPosition == "false"
+                    val legacyScreenHeight = range.y + view.height
+                    params.x = (xRatio * range.x + 0.5f).toInt().coerceIn(0, range.x)
+                    params.y = (yRatio * (if (isLegacy) legacyScreenHeight else range.y) + 0.5f)
+                        .toInt().coerceIn(0, range.y)
 
                     try {
-                        windowManager.updateViewLayout(floatingView, params)
-                    } catch (ignore: IllegalArgumentException) {
-                    }
+                        windowManager?.updateViewLayout(view, params)
+                    } catch (ignore: IllegalArgumentException) {}
 
-                    floatingView.visibility = View.VISIBLE
-
-                    floatingView.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    view.visibility = View.VISIBLE
                 }
             }
         )
+        view.requestLayout()
     }
 
     override fun changeConfig() {
@@ -171,29 +184,16 @@ class FloatingView(private val service: LimitService) : LimitView {
         }
     }
 
-    private fun animateViewToSideSlot() {
-        val screenSize = Point()
-        windowManager!!.defaultDisplay.getSize(screenSize)
-
+    private fun saveFloatingPosition() {
         val params = floatingView.layoutParams as WindowManager.LayoutParams
-        val endX = if (params.x + floatingView.width / 2 >= screenSize.x / 2) {
-            screenSize.x - floatingView.width
-        } else {
-            0
-        }
-
-        PrefUtils.setFloatingLocation(service, params.y.toFloat() / screenSize.y, endX == 0)
-
-        val valueAnimator = ValueAnimator.ofInt(params.x, endX).setDuration(300)
-        valueAnimator.interpolator = LinearOutSlowInInterpolator()
-        valueAnimator.addUpdateListener { animation ->
-            val params1 = floatingView.layoutParams as WindowManager.LayoutParams
-            params1.x = animation.animatedValue as Int
-            try {
-                windowManager.updateViewLayout(floatingView, params1)
-            } catch (ignore: IllegalArgumentException) {}
-        }
-        valueAnimator.start()
+        val range = availablePositionRange()
+        val x = params.x.coerceIn(0, range.x)
+        val y = params.y.coerceIn(0, range.y)
+        PrefUtils.setFloatingLocation(
+            service,
+            if (range.x > 0) x.toFloat() / range.x else 0f,
+            if (range.y > 0) y.toFloat() / range.y else 0f
+        )
     }
 
     override fun setSpeed(speed: Int, percentOfWarning: Int) {
@@ -247,8 +247,7 @@ class FloatingView(private val service: LimitService) : LimitView {
         val speedometerShown = PrefUtils.getShowSpeedometer(service)
         speedometerView.visibility = if (speedometerShown) View.VISIBLE else View.GONE
 
-        val limitShown = PrefUtils.getShowLimits(service)
-        limitView.visibility = if (limitShown) View.VISIBLE else View.GONE
+        applyLimitVisibility()
 
         speedometerUnitsText.text = Utils.getUnitText(service)
 
@@ -314,15 +313,38 @@ class FloatingView(private val service: LimitService) : LimitView {
         speedometerlayoutParams.width = Utils.convertDpToPx(service, width)
         speedometerlayoutParams.height = Utils.convertDpToPx(service, height)
         speedometerView.layoutParams = speedometerlayoutParams
+        initMonitorPosition()
     }
 
     override fun hideLimit(hideLimit: Boolean) {
+        if (hideLimitRequested == hideLimit) return
+        hideLimitRequested = hideLimit
+        applyLimitVisibility()
+    }
+
+    private fun applyLimitVisibility() {
         limitView.visibility = if (!PrefUtils.getShowLimits(service)) {
             View.GONE
-        } else if (hideLimit) {
+        } else if (hideLimitRequested) {
             View.INVISIBLE
         } else {
             View.VISIBLE
+        }
+
+        // An invisible floating overlay must not intercept taps on the launcher.
+        val params = floatingView.layoutParams as? WindowManager.LayoutParams ?: return
+        val touchable = limitView.visibility == View.VISIBLE ||
+            speedometerView.visibility == View.VISIBLE
+        val flags = if (touchable) {
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        if (params.flags != flags) {
+            params.flags = flags
+            try {
+                windowManager?.updateViewLayout(floatingView, params)
+            } catch (ignore: IllegalArgumentException) {}
         }
     }
 
@@ -380,8 +402,9 @@ class FloatingView(private val service: LimitService) : LimitView {
                     }
 
                     if (!mIsClick) {
-                        params.x = (dX + mInitialX).toInt()
-                        params.y = (dY + mInitialY).toInt()
+                        val range = availablePositionRange()
+                        params.x = (dX + mInitialX).toInt().coerceIn(0, range.x)
+                        params.y = (dY + mInitialY).toInt().coerceIn(0, range.y)
 
                         try {
                             windowManager!!.updateViewLayout(floatingView, params)
@@ -405,8 +428,12 @@ class FloatingView(private val service: LimitService) : LimitView {
                             fadeAnimator!!.start()
                         }
                     } else {
-                        animateViewToSideSlot()
+                        saveFloatingPosition()
                     }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (!mIsClick) saveFloatingPosition()
                     return true
                 }
             }
