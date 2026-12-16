@@ -10,6 +10,7 @@ import android.graphics.Point
 import android.os.Build
 import android.util.TypedValue
 import android.view.*
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.content.ContextCompat
@@ -37,7 +38,7 @@ class FloatingView(
 
     private val windowManager: WindowManager?
     private var style: Int = 0
-    private lateinit var floatingView: View
+    private lateinit var floatingView: LinearLayout
     private lateinit var floatingTouchListener: FloatingOnTouchListener
     private var debuggingText: TextView? = null
     private var hideLimitRequested = false
@@ -84,7 +85,7 @@ class FloatingView(
 
         // System.err errors here are printed by the ArcProgressStackView library
         floatingView = LayoutInflater.from(ContextThemeWrapper(service, R.style.Theme_Velociraptor_Light))
-                .inflate(layout, null, false)
+                .inflate(layout, null, false) as LinearLayout
 
         if (layout == R.layout.floating_region_us) {
             limitLabelText = floatingView.findViewById(R.id.limit_label_text)
@@ -252,6 +253,21 @@ class FloatingView(
         limitText.text = limit
     }
 
+    private fun updateInstrumentArrangement() {
+        floatingView.orientation = if (PrefUtils.isInstrumentsHorizontal(service)) {
+            LinearLayout.HORIZONTAL
+        } else {
+            LinearLayout.VERTICAL
+        }
+        val first = if (PrefUtils.isInstrumentsReversed(service)) speedometerView else limitView
+        if (floatingView.indexOfChild(first) != 0) {
+            // Moving existing children preserves their text, custom sizes, and animations.
+            val params = first.layoutParams
+            floatingView.removeView(first)
+            floatingView.addView(first, 0, params)
+        }
+    }
+
     override fun updatePrefs() {
         floatingTouchListener.cancelGesture()
         val prefStyle = PrefUtils.getSignStyle(service)
@@ -268,6 +284,8 @@ class FloatingView(
             removeWindowView(debuggingText)
             debuggingText = null
         }
+
+        updateInstrumentArrangement()
 
         val speedometerShown = PrefUtils.getShowSpeedometer(service)
         speedometerView.visibility = if (speedometerShown) View.VISIBLE else View.GONE

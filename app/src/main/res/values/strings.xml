@@ -181,4 +181,6 @@
     <string name="widget_speed_limit">Velociraptor speed limit</string>
     <string name="agama_position_locked">Lock AGAMA sign position</string>
     <string name="agama_position_unlocked_description">Open AGAMA and drag the floating sign to its chosen position. Then return here and enable this setting to lock it. Other apps keep their own freely movable position.</string>
+    <string name="instruments_horizontal">Side-by-side instruments</string>
+    <string name="instruments_reversed">Reverse instrument order</string>
 </resources>

@@ -13,6 +13,7 @@ import android.location.LocationManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
@@ -54,8 +55,9 @@ class LimitService : LifecycleService() {
     private var isStartedFromNotification: Boolean = false
     private var isLimitHidden: Boolean = false
     private var foregroundPackage: String? = null
-    private val widgetHandler = Handler(Looper.getMainLooper())
-    private val clearStaleWidget = Runnable { SpeedLimitWidget.publish(this, "--") }
+    private val displayState = LimitDisplayState()
+    private val displayHandler = Handler(Looper.getMainLooper())
+    private val expireDisplay: Runnable = Runnable { updateLimitView() }
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
@@ -100,6 +102,7 @@ class LimitService : LifecycleService() {
                 if (isLimitHidden) {
                     speedLimitJob?.cancel()
                     currentLimitResponse = null
+                    displayState.reset()
                     updateLimitView()
                 }
             }
@@ -129,8 +132,8 @@ class LimitService : LifecycleService() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
         val locationRequest = LocationRequest()
-        locationRequest.interval = 1000
-        locationRequest.fastestInterval = 1000
+        locationRequest.interval = 500L
+        locationRequest.fastestInterval = 500L
         locationRequest.priority = LocationRequest.PRIORITY_HIGH_ACCURACY
 
         locationCallback = object : LocationCallback() {
@@ -241,6 +244,13 @@ class LimitService : LifecycleService() {
                         null
                     }
 
+                    // Keep the grace period purely visual: alerts use the latest
+                    // confirmed match rather than a potentially stale speed limit.
+                    if (limitResponse.error != null) {
+                        displayState.reset()
+                    } else {
+                        displayState.accept(getCurrentSpeedLimit(), SystemClock.elapsedRealtime())
+                    }
                     updateLimitView()
                     updateSpeedometer(lastLocationWithSpeed ?: location)
 
@@ -255,6 +265,7 @@ class LimitService : LifecycleService() {
                     Timber.d(e)
 
                     currentLimitResponse = null
+                    displayState.reset()
 
                     updateLimitView()
                     updateSpeedometer(lastLocationWithSpeed ?: location)
@@ -301,12 +312,23 @@ class LimitService : LifecycleService() {
     }
 
     private fun updateLimitView() {
-        val speedLimit = getCurrentSpeedLimit()
+        val now = SystemClock.elapsedRealtime()
+        if (displayState.expire(now)) {
+            currentLimitResponse = null
+            updateSpeedometer(lastLocationWithSpeed)
+        }
+        val speedLimit = displayState.displayedLimit
         val text = if (speedLimit > 0 && !isLimitHidden) convertToUiSpeed(speedLimit).toString() else "--"
         speedLimitView?.setLimit(text)
         SpeedLimitWidget.publish(this, text)
-        widgetHandler.removeCallbacks(clearStaleWidget)
-        if (text != "--") widgetHandler.postDelayed(clearStaleWidget, 5000L)
+        displayHandler.removeCallbacks(expireDisplay)
+        if (!isLimitHidden) {
+            displayState.expiresAtMs?.let { deadline ->
+                // Repeated unknown matches keep the original absolute deadline.
+                displayHandler.postDelayed(expireDisplay,
+                    (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            }
+        }
     }
 
     private fun updateSpeedometer(location: Location?) {
@@ -427,7 +449,8 @@ class LimitService : LifecycleService() {
         speedLimitJob?.cancel()
         speedLimitJob = null
         currentLimitResponse = null
-        widgetHandler.removeCallbacks(clearStaleWidget)
+        displayState.reset()
+        displayHandler.removeCallbacks(expireDisplay)
         SpeedLimitWidget.publish(this, "--")
 
         // Close the old database off the UI thread after any in-flight lookup.

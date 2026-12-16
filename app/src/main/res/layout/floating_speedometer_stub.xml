@@ -8,8 +8,6 @@
     android:layout_height="64dp"
     android:background="@drawable/circle"
     android:elevation="2dp"
-    android:layout_below="@id/limit"
-    android:layout_centerHorizontal="true"
     android:layout_margin="8dp"
     tools:showIn="@layout/floating_region_us">
 

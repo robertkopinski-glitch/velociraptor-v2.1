@@ -46,8 +46,8 @@ android {
         applicationId "com.pluscubed.velociraptor"
         minSdk 23
         targetSdk 34
-        versionCode 62
-        versionName "3.2 - offline"
+        versionCode 63
+        versionName "3.3 - offline"
         vectorDrawables.useSupportLibrary = true
         manifestPlaceholders = [appName: "@string/app_name"]
 
@@ -129,6 +129,7 @@ dependencies {
     implementation 'com.jakewharton.timber:timber:4.7.1'
     implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.1'
 
+    testImplementation 'junit:junit:4.13.2'
     debugImplementation 'com.squareup.leakcanary:leakcanary-android:2.12'
 }
 

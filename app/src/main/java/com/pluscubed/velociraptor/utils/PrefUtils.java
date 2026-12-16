@@ -19,6 +19,8 @@ public abstract class PrefUtils {
     private static final String PREF_METRIC = "pref_metric";
     private static final String PREF_SIGN_STYLE = "pref_international";
     private static final String PREF_FLOATING_LOCATION = "pref_floating_location";
+    private static final String PREF_INSTRUMENTS_HORIZONTAL = "pref_instruments_horizontal";
+    private static final String PREF_INSTRUMENTS_REVERSED = "pref_instruments_reversed";
     private static final String PREF_AGAMA_FLOATING_LOCATION = "pref_agama_floating_location";
     private static final String PREF_AGAMA_POSITION_LOCKED = "pref_agama_position_locked";
     private static final String PREF_TOLERANCE_PERCENT = "pref_overspeed";
@@ -163,6 +165,22 @@ public abstract class PrefUtils {
 
     public static void setToleranceMode(Context context, boolean and) {
         edit(context).putBoolean(PREF_TOLERANCE_MODE, and).apply();
+    }
+
+    public static boolean isInstrumentsHorizontal(Context context) {
+        return getSharedPreferences(context).getBoolean(PREF_INSTRUMENTS_HORIZONTAL, false);
+    }
+
+    public static void setInstrumentsHorizontal(Context context, boolean horizontal) {
+        edit(context).putBoolean(PREF_INSTRUMENTS_HORIZONTAL, horizontal).apply();
+    }
+
+    public static boolean isInstrumentsReversed(Context context) {
+        return getSharedPreferences(context).getBoolean(PREF_INSTRUMENTS_REVERSED, false);
+    }
+
+    public static void setInstrumentsReversed(Context context, boolean reversed) {
+        edit(context).putBoolean(PREF_INSTRUMENTS_REVERSED, reversed).apply();
     }
 
     public static boolean getShowSpeedometer(Context context) {

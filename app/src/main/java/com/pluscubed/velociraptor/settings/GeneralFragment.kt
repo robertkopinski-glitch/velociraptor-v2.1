@@ -122,11 +122,32 @@ class GeneralFragment : Fragment() {
             )
         }
 
+        val horizontalSwitch = binding.switchInstrumentsHorizontal
+        horizontalSwitch.isChecked = PrefUtils.isInstrumentsHorizontal(activity)
+        horizontalSwitch.setOnCheckedChangeListener { _, checked ->
+            PrefUtils.setInstrumentsHorizontal(activity, checked)
+            Utils.updateFloatingServicePrefs(activity)
+        }
+
+        val reversedSwitch = binding.switchInstrumentsReversed
+        reversedSwitch.isChecked = PrefUtils.isInstrumentsReversed(activity)
+        reversedSwitch.setOnCheckedChangeListener { _, checked ->
+            PrefUtils.setInstrumentsReversed(activity, checked)
+            Utils.updateFloatingServicePrefs(activity)
+        }
+
+        fun refreshArrangementControls() {
+            val bothShown = PrefUtils.getShowSpeedometer(activity) && PrefUtils.getShowLimits(activity)
+            horizontalSwitch.isEnabled = bothShown
+            reversedSwitch.isEnabled = bothShown
+        }
+
         val showSpeedometerSwitch = binding.switchSpeedometer
         showSpeedometerSwitch.isChecked = PrefUtils.getShowSpeedometer(activity)
         (showSpeedometerSwitch.parent as View).setOnClickListener {
             showSpeedometerSwitch.isChecked = !showSpeedometerSwitch.isChecked
             PrefUtils.setShowSpeedometer(activity, showSpeedometerSwitch.isChecked)
+            refreshArrangementControls()
             Utils.updateFloatingServicePrefs(activity)
         }
 
@@ -135,8 +156,10 @@ class GeneralFragment : Fragment() {
         (showSpeedLimitsSwitch.parent as View).setOnClickListener {
             showSpeedLimitsSwitch.isChecked = !showSpeedLimitsSwitch.isChecked
             PrefUtils.setShowLimits(activity, showSpeedLimitsSwitch.isChecked)
+            refreshArrangementControls()
             Utils.updateFloatingServicePrefs(activity)
         }
+        refreshArrangementControls()
 
         val beepSwitch = binding.switchBeep
         beepSwitch.isChecked = PrefUtils.isBeepAlertEnabled(activity)
