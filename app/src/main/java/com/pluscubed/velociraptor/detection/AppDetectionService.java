@@ -13,7 +13,6 @@ import com.pluscubed.velociraptor.BuildConfig;
 import com.pluscubed.velociraptor.limit.LimitService;
 import com.pluscubed.velociraptor.utils.LimitedSizeQueue;
 import com.pluscubed.velociraptor.utils.PrefUtils;
-import com.pluscubed.velociraptor.widget.SpeedLimitWidget;
 
 import java.util.ListIterator;
 import java.util.Set;
@@ -91,10 +90,6 @@ public class AppDetectionService extends AccessibilityService {
             updateSelectedApps();
         }
         boolean shouldStartService = enabledApps.contains(componentName.getPackageName());
-        if (SpeedLimitWidget.AGAMA_PACKAGE.equals(componentName.getPackageName()) &&
-                PrefUtils.isAgamaWidgetMode(this) && SpeedLimitWidget.hasWidgets(this)) {
-            shouldStartService = true;
-        }
 
         if (componentName.getPackageName().equals(GOOGLE_MAPS_PACKAGE) && PrefUtils.isGmapsOnlyInNavigation(this) && !isGmapsNavigating) {
             shouldStartService = false;

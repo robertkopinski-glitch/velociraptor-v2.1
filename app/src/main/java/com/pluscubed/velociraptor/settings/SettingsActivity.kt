@@ -35,7 +35,7 @@ class SettingsActivity : AppCompatActivity() {
 
         private const val MENU_IMPORT_DATABASE = 9101
         private const val REQUEST_IMPORT_DATABASE = 9102
-        private const val MENU_AGAMA_WIDGET = 9103
+        private const val MENU_AGAMA_POSITION = 9103
     }
 
     private val permissionsFragment = PermissionsFragment()
@@ -155,9 +155,9 @@ class SettingsActivity : AppCompatActivity() {
             "Import offline database"
         ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
 
-        menu.add(Menu.NONE, MENU_AGAMA_WIDGET, Menu.NONE, R.string.agama_widget_mode)
+        menu.add(Menu.NONE, MENU_AGAMA_POSITION, Menu.NONE, R.string.agama_position_locked)
             .setCheckable(true)
-            .setChecked(PrefUtils.isAgamaWidgetMode(this))
+            .setChecked(PrefUtils.isAgamaPositionLocked(this))
             .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
 
         return true
@@ -171,15 +171,15 @@ class SettingsActivity : AppCompatActivity() {
                 return true
             }
 
-            MENU_AGAMA_WIDGET -> {
-                val enable = !PrefUtils.isAgamaWidgetMode(this)
-                PrefUtils.setAgamaWidgetMode(this, enable)
-                item.isChecked = enable
+            MENU_AGAMA_POSITION -> {
+                val locked = !PrefUtils.isAgamaPositionLocked(this)
+                PrefUtils.setAgamaPositionLocked(this, locked)
+                item.isChecked = locked
                 Utils.updateFloatingServicePrefs(this)
-                if (enable) {
+                if (!locked) {
                     MaterialAlertDialogBuilder(this)
-                        .setTitle(R.string.agama_widget_mode)
-                        .setMessage(R.string.agama_widget_mode_description)
+                        .setTitle(R.string.agama_position_locked)
+                        .setMessage(R.string.agama_position_unlocked_description)
                         .setPositiveButton(android.R.string.ok, null)
                         .show()
                 }

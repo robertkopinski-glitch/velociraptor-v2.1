@@ -179,6 +179,6 @@
     <string name="permissions_explanation">To use Velociraptor, grant these permissions:</string>
 
     <string name="widget_speed_limit">Velociraptor speed limit</string>
-    <string name="agama_widget_mode">AGAMA widget mode</string>
-    <string name="agama_widget_mode_description">Add the Velociraptor speed limit widget in AGAMA if your launcher supports Android app widgets. This mode hides the floating speed-limit sign on AGAMA only while a widget is installed. Other navigation apps retain their floating sign.</string>
+    <string name="agama_position_locked">Lock AGAMA sign position</string>
+    <string name="agama_position_unlocked_description">Open AGAMA and drag the floating sign to its chosen position. Then return here and enable this setting to lock it. Other apps keep their own freely movable position.</string>
 </resources>

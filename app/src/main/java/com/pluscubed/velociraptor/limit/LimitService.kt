@@ -80,17 +80,19 @@ class LimitService : LifecycleService() {
                 return super.onStartCommand(intent, flags, startId)
             }
 
+            if (intent.hasExtra(EXTRA_FOREGROUND_PACKAGE)) {
+                foregroundPackage = intent.getStringExtra(EXTRA_FOREGROUND_PACKAGE)
+            }
+            val isAgama = foregroundPackage == SpeedLimitWidget.AGAMA_PACKAGE
             val viewType = intent.getIntExtra(EXTRA_VIEW, VIEW_FLOATING)
             if (viewType != speedLimitViewType) {
                 speedLimitViewType = viewType
 
                 when (speedLimitViewType) {
-                    VIEW_FLOATING -> speedLimitView = FloatingView(this)
+                    VIEW_FLOATING -> speedLimitView = FloatingView(this, isAgama)
                 }
-            }
-
-            if (intent.hasExtra(EXTRA_FOREGROUND_PACKAGE)) {
-                foregroundPackage = intent.getStringExtra(EXTRA_FOREGROUND_PACKAGE)
+            } else {
+                (speedLimitView as? FloatingView)?.setAgamaForeground(isAgama)
             }
 
             if (intent.extras != null && intent.extras!!.containsKey(EXTRA_HIDE_LIMIT)) {
@@ -219,7 +221,7 @@ class LimitService : LifecycleService() {
 
         val showLimits = PrefUtils.getShowLimits(this@LimitService)
         val hasWidget = SpeedLimitWidget.hasWidgets(this)
-        applyLimitVisibility(hasWidget)
+        applyLimitVisibility()
 
         val fetcher = limitFetcher
         if (fetcher != null && speedLimitInactive && !isLimitHidden && (showLimits || hasWidget)) {
@@ -294,10 +296,8 @@ class LimitService : LifecycleService() {
         speedLimitView?.setDebuggingText(text)
     }
 
-    private fun applyLimitVisibility(hasWidget: Boolean = SpeedLimitWidget.hasWidgets(this)) {
-        val agamaWidgetMode = PrefUtils.isAgamaWidgetMode(this) &&
-            foregroundPackage == SpeedLimitWidget.AGAMA_PACKAGE && hasWidget
-        speedLimitView?.hideLimit(isLimitHidden || agamaWidgetMode)
+    private fun applyLimitVisibility() {
+        speedLimitView?.hideLimit(isLimitHidden)
     }
 
     private fun updateLimitView() {

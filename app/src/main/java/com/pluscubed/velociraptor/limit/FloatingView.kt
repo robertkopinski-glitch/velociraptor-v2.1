@@ -23,7 +23,10 @@ import java.util.*
 import kotlin.math.abs
 import kotlin.math.cos
 
-class FloatingView(private val service: LimitService) : LimitView {
+class FloatingView(
+    private val service: LimitService,
+    private var agamaForeground: Boolean = false
+) : LimitView {
     private lateinit var limitView: View
     private var limitLabelText: TextView? = null
     private lateinit var limitText: TextView
@@ -35,6 +38,7 @@ class FloatingView(private val service: LimitService) : LimitView {
     private val windowManager: WindowManager?
     private var style: Int = 0
     private lateinit var floatingView: View
+    private lateinit var floatingTouchListener: FloatingOnTouchListener
     private var debuggingText: TextView? = null
     private var hideLimitRequested = false
 
@@ -108,7 +112,8 @@ class FloatingView(private val service: LimitService) : LimitView {
             } catch (_: Exception) {}
         }
 
-        floatingView.setOnTouchListener(FloatingOnTouchListener())
+        floatingTouchListener = FloatingOnTouchListener()
+        floatingView.setOnTouchListener(floatingTouchListener)
 
         val models = ArrayList<ArcProgressView.Model>()
         models.add(
@@ -140,7 +145,12 @@ class FloatingView(private val service: LimitService) : LimitView {
                     if (view !== floatingView) return
 
                     val params = view.layoutParams as? WindowManager.LayoutParams ?: return
-                    val split = PrefUtils.getFloatingLocation(service).split(",")
+                    val position = if (agamaForeground) {
+                        PrefUtils.getAgamaFloatingLocation(service)
+                    } else {
+                        PrefUtils.getFloatingLocation(service)
+                    }
+                    val split = position.split(",")
                     val oldPosition = split.getOrNull(0)
                     val xRatio = when (oldPosition) {
                         "true" -> 0f
@@ -167,11 +177,23 @@ class FloatingView(private val service: LimitService) : LimitView {
         view.requestLayout()
     }
 
+    fun setAgamaForeground(isAgama: Boolean) {
+        if (agamaForeground == isAgama) return
+        floatingTouchListener.cancelGesture()
+        agamaForeground = isAgama
+        initMonitorPosition()
+    }
+
+    private fun isPositionLocked(): Boolean =
+        agamaForeground && PrefUtils.isAgamaPositionLocked(service)
+
     override fun changeConfig() {
+        floatingTouchListener.cancelGesture()
         initMonitorPosition()
     }
 
     override fun stop() {
+        floatingTouchListener.cancelGesture()
         removeWindowView(floatingView)
         removeWindowView(debuggingText)
     }
@@ -189,11 +211,13 @@ class FloatingView(private val service: LimitService) : LimitView {
         val range = availablePositionRange()
         val x = params.x.coerceIn(0, range.x)
         val y = params.y.coerceIn(0, range.y)
-        PrefUtils.setFloatingLocation(
-            service,
-            if (range.x > 0) x.toFloat() / range.x else 0f,
-            if (range.y > 0) y.toFloat() / range.y else 0f
-        )
+        val xRatio = if (range.x > 0) x.toFloat() / range.x else 0f
+        val yRatio = if (range.y > 0) y.toFloat() / range.y else 0f
+        if (agamaForeground) {
+            PrefUtils.setAgamaFloatingLocation(service, xRatio, yRatio)
+        } else {
+            PrefUtils.setFloatingLocation(service, xRatio, yRatio)
+        }
     }
 
     override fun setSpeed(speed: Int, percentOfWarning: Int) {
@@ -229,6 +253,7 @@ class FloatingView(private val service: LimitService) : LimitView {
     }
 
     override fun updatePrefs() {
+        floatingTouchListener.cancelGesture()
         val prefStyle = PrefUtils.getSignStyle(service)
         if (prefStyle != style) {
             removeWindowView(floatingView)
@@ -355,6 +380,7 @@ class FloatingView(private val service: LimitService) : LimitView {
         private var mInitialY: Int = 0
         private var mStartClickTime: Long = 0
         private var mIsClick: Boolean = false
+        private var gestureActive = false
 
         private var fadeAnimator: AnimatorSet? = null
         private var initialAlpha: Float = 0.toFloat()
@@ -378,11 +404,26 @@ class FloatingView(private val service: LimitService) : LimitView {
             fadeIn.startDelay = 5000
         }
 
+        fun cancelGesture() {
+            gestureActive = false
+            fadeAnimator?.cancel()
+            fadeAnimator = null
+            val params = floatingView.layoutParams as? WindowManager.LayoutParams ?: return
+            params.alpha = PrefUtils.getOpacity(service) / 100f
+            try {
+                windowManager?.updateViewLayout(floatingView, params)
+            } catch (ignore: IllegalArgumentException) {}
+        }
+
         override fun onTouch(v: View, event: MotionEvent): Boolean {
+            // Consume taps and drags on the locked launcher sign; never fade or move it.
+            if (isPositionLocked()) return true
             val params = floatingView.layoutParams as WindowManager.LayoutParams
+            if (event.action != MotionEvent.ACTION_DOWN && !gestureActive) return true
 
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    gestureActive = true
                     mInitialTouchX = event.rawX
                     mInitialTouchY = event.rawY
 
@@ -413,7 +454,10 @@ class FloatingView(private val service: LimitService) : LimitView {
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
+                    gestureActive = false
                     if (mIsClick && System.currentTimeMillis() - mStartClickTime <= ViewConfiguration.getLongPressTimeout()) {
+                        // AGAMA is adjusted by dragging only. A tap never dims it.
+                        if (agamaForeground) return true
                         if (fadeAnimator != null && fadeAnimator!!.isStarted) {
                             fadeAnimator!!.cancel()
                             params.alpha = initialAlpha
@@ -433,6 +477,7 @@ class FloatingView(private val service: LimitService) : LimitView {
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    gestureActive = false
                     if (!mIsClick) saveFloatingPosition()
                     return true
                 }

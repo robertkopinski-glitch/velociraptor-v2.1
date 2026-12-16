@@ -74,6 +74,6 @@ Fejlesztette: <b>Daniel Ciao</b><br/>
     <string name="size_limit_overview">Sebességhatár: %s</string>
     <string name="size_speedometer_overview">Sebességmérő: %s</string>
     <string name="widget_speed_limit">Velociraptor sebességhatár</string>
-    <string name="agama_widget_mode">AGAMA widget mód</string>
-    <string name="agama_widget_mode_description">Add hozzá a Velociraptor sebességhatár-widgetet az AGAMA felületéhez, ha a launcher támogatja az Android-widgeteket. Ez a mód csak az AGAMA felett rejti el a lebegő sebességtáblát, ha van hozzáadott widget. Más navigációs alkalmazásokban a lebegő tábla megmarad.</string>
+    <string name="agama_position_locked">AGAMA táblapozíció rögzítése</string>
+    <string name="agama_position_unlocked_description">Nyisd meg az AGAMA-t, és húzd a lebegő táblát a kívánt helyre. Utána térj vissza ide, és kapcsold be ezt a beállítást a pozíció rögzítéséhez. Más alkalmazásokban a tábla saját helye továbbra is szabadon mozgatható.</string>
 </resources>

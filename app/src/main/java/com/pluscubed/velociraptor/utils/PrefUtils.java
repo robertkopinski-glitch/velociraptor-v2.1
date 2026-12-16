@@ -19,7 +19,8 @@ public abstract class PrefUtils {
     private static final String PREF_METRIC = "pref_metric";
     private static final String PREF_SIGN_STYLE = "pref_international";
     private static final String PREF_FLOATING_LOCATION = "pref_floating_location";
-    private static final String PREF_AGAMA_WIDGET_MODE = "pref_agama_widget_mode";
+    private static final String PREF_AGAMA_FLOATING_LOCATION = "pref_agama_floating_location";
+    private static final String PREF_AGAMA_POSITION_LOCKED = "pref_agama_position_locked";
     private static final String PREF_TOLERANCE_PERCENT = "pref_overspeed";
     private static final String PREF_TOLERANCE_CONSTANT = "pref_tolerance_constant";
     private static final String PREF_TOLERANCE_MODE = "pref_tolerance_mode";
@@ -74,12 +75,23 @@ public abstract class PrefUtils {
         edit(context).putString(PREF_FLOATING_LOCATION, screenXRatio + "," + screenYRatio).apply();
     }
 
-    public static boolean isAgamaWidgetMode(Context context) {
-        return getSharedPreferences(context).getBoolean(PREF_AGAMA_WIDGET_MODE, false);
+    public static String getAgamaFloatingLocation(Context context) {
+        return getSharedPreferences(context).getString(PREF_AGAMA_FLOATING_LOCATION,
+                getFloatingLocation(context));
     }
 
-    public static void setAgamaWidgetMode(Context context, boolean enabled) {
-        edit(context).putBoolean(PREF_AGAMA_WIDGET_MODE, enabled).apply();
+    public static void setAgamaFloatingLocation(Context context, float xRatio, float yRatio) {
+        edit(context).putString(PREF_AGAMA_FLOATING_LOCATION, xRatio + "," + yRatio).apply();
+    }
+
+    public static boolean isAgamaPositionLocked(Context context) {
+        return getSharedPreferences(context).getBoolean(PREF_AGAMA_POSITION_LOCKED, false);
+    }
+
+    public static void setAgamaPositionLocked(Context context, boolean locked) {
+        // Snapshot the initial fallback position if it has not been adjusted yet.
+        edit(context).putString(PREF_AGAMA_FLOATING_LOCATION, getAgamaFloatingLocation(context))
+                .putBoolean(PREF_AGAMA_POSITION_LOCKED, locked).apply();
     }
 
     public static String getFloatingLocation(Context context) {
