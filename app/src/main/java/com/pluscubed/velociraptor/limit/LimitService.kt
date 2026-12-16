@@ -99,7 +99,7 @@ class LimitService : LifecycleService() {
                 speedLimitView?.updatePrefs()
 
                 forceRefetch()
-                updateLimitView(false)
+                updateLimitView()
                 updateSpeedometer(lastLocationWithSpeed)
             }
         }
@@ -209,11 +209,12 @@ class LimitService : LifecycleService() {
 
         val showLimits = PrefUtils.getShowLimits(this@LimitService)
 
-        if (speedLimitInactive && !isLimitHidden && showLimits) {
+        val fetcher = limitFetcher
+        if (fetcher != null && speedLimitInactive && !isLimitHidden && showLimits) {
             speedLimitJob = lifecycleScope.launch {
                 try {
                     val limitResponse = withContext(Dispatchers.IO) {
-                        limitFetcher!!.getSpeedLimit(location)
+                        fetcher.getSpeedLimit(location)
                     }
 
                     currentLimitResponse = if (
@@ -226,7 +227,7 @@ class LimitService : LifecycleService() {
                         null
                     }
 
-                    updateLimitView(true)
+                    updateLimitView()
                     updateSpeedometer(lastLocationWithSpeed ?: location)
 
                     updateDebuggingText(location, limitResponse, null)
@@ -241,7 +242,7 @@ class LimitService : LifecycleService() {
 
                     currentLimitResponse = null
 
-                    updateLimitView(false)
+                    updateLimitView()
                     updateSpeedometer(lastLocationWithSpeed ?: location)
                     updateDebuggingText(location, null, e)
 
@@ -281,27 +282,10 @@ class LimitService : LifecycleService() {
         speedLimitView?.setDebuggingText(text)
     }
 
-    private fun updateLimitView(success: Boolean) {
-        var text = "--"
+    private fun updateLimitView() {
         val speedLimit = getCurrentSpeedLimit()
-
-        if (speedLimit != -1) {
-            text = convertToUiSpeed(speedLimit).toString()
-
-            if (!success) {
-                text = "($text)"
-            }
-
-            val provider =
-                currentLimitResponse?.origin ?: LimitResponse.ORIGIN_INVALID
-
-            val providerString =
-                LimitResponse.getLimitProviderString(provider)
-
-            speedLimitView?.setLimit(text, providerString)
-        } else {
-            speedLimitView?.setLimit(text, "")
-        }
+        val text = if (speedLimit > 0) convertToUiSpeed(speedLimit).toString() else "--"
+        speedLimitView?.setLimit(text)
     }
 
     private fun updateSpeedometer(location: Location?) {
@@ -420,7 +404,21 @@ class LimitService : LifecycleService() {
 
     private fun onStop() {
         speedLimitJob?.cancel()
+        speedLimitJob = null
         currentLimitResponse = null
+
+        // Close the old database off the UI thread after any in-flight lookup.
+        val oldFetcher = limitFetcher
+        limitFetcher = null
+        if (oldFetcher != null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    oldFetcher.close()
+                } catch (e: Exception) {
+                    Timber.d(e)
+                }
+            }
+        }
 
         if (fusedLocationClient != null) {
             try {

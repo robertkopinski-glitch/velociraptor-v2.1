@@ -11,7 +11,7 @@ public interface LimitView {
 
     void setDebuggingText(String text);
 
-    void setLimit(String limit, String source);
+    void setLimit(String limit);
 
     void updatePrefs();
 

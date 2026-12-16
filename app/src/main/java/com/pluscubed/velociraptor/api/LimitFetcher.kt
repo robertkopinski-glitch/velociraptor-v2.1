@@ -11,6 +11,10 @@ class LimitFetcher(context: Context) {
 
     private var lastResponse: LimitResponse? = null
 
+    fun close() {
+        offlineLimitProvider.close()
+    }
+
     suspend fun getSpeedLimit(
         location: Location
     ): LimitResponse {

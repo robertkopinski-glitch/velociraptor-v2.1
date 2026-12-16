@@ -55,16 +55,6 @@
                 android:textColor="?android:textColorPrimary"
                 tools:textSize="28sp" />
 
-            <TextView
-                android:id="@+id/limit_source_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="?colorSurface"
-                android:includeFontPadding="false"
-                android:layout_gravity="center_horizontal"
-                android:textColor="?android:textColorPrimary"
-                tools:text="HERE"
-                tools:textSize="8sp" />
 
         </LinearLayout>
 

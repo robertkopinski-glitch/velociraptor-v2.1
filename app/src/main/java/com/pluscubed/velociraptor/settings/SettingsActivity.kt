@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.Os
 import android.view.Menu
@@ -278,15 +279,67 @@ class SettingsActivity : AppCompatActivity() {
                         val input = contentResolver.openInputStream(uri)
                             ?: error("Unable to open selected file")
 
+                        val expectedBytes = runCatching {
+                            contentResolver.query(
+                                uri, arrayOf(OpenableColumns.SIZE), null, null, null
+                            )?.use { cursor ->
+                                if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                                    cursor.getLong(0).takeIf { it > 0L }
+                                } else {
+                                    null
+                                }
+                            }
+                        }.getOrNull()
+
                         input.use { source ->
+                            if (expectedBytes != null) {
+                                check(filesDir.usableSpace >= expectedBytes) {
+                                    "Not enough free storage to import the database."
+                                }
+                            }
+
                             tempFile.outputStream().use { destination ->
-                                source.copyTo(destination)
+                                val buffer = ByteArray(1024 * 1024)
+                                var copied = 0L
+                                var lastUpdate = 0L
+
+                                while (true) {
+                                    ensureActive()
+                                    val length = source.read(buffer)
+                                    if (length < 0) break
+                                    if (length == 0) continue
+                                    destination.write(buffer, 0, length)
+                                    copied += length
+
+                                    val now = android.os.SystemClock.elapsedRealtime()
+                                    if (now - lastUpdate >= 250L) {
+                                        lastUpdate = now
+                                        val mb = copied / (1024L * 1024L)
+                                        val progress = if (expectedBytes != null) {
+                                            val percent = (100.0 * copied / expectedBytes)
+                                                .toInt().coerceIn(0, 100)
+                                            "Copying database: $percent% ($mb MB)"
+                                        } else {
+                                            "Copying database: $mb MB"
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            progressDialog.setMessage(progress)
+                                        }
+                                    }
+                                }
+
                                 destination.fd.sync()
                             }
                         }
 
                         check(tempFile.length() > 0) {
                             "Selected file is empty"
+                        }
+
+                        withContext(Dispatchers.Main) {
+                            progressDialog.setMessage(
+                                "Checking SQLite database integrity. Please wait..."
+                            )
                         }
 
                         val count = validateDatabase(tempFile)
@@ -353,6 +406,16 @@ class SettingsActivity : AppCompatActivity() {
 
         try {
             db.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type = 'table' " +
+                    "AND UPPER(sql) LIKE '%VIRTUAL TABLE%' LIMIT 1",
+                null
+            ).use { cursor ->
+                check(!cursor.moveToFirst()) {
+                    "Unsupported virtual table. Import an Android-compatible database without R-tree."
+                }
+            }
+
+            db.rawQuery(
                 "PRAGMA integrity_check",
                 null
             ).use { cursor ->
@@ -404,6 +467,19 @@ class SettingsActivity : AppCompatActivity() {
 
                 check(count > 0) {
                     "Database contains no roads"
+                }
+
+                val spatialCount = db.rawQuery(
+                    "SELECT COUNT(*) FROM spatial", null
+                ).use { spatialCursor ->
+                    check(spatialCursor.moveToFirst()) {
+                        "Unable to count spatial records"
+                    }
+                    spatialCursor.getLong(0)
+                }
+
+                check(spatialCount == count) {
+                    "Road and spatial record counts do not match."
                 }
 
                 return count

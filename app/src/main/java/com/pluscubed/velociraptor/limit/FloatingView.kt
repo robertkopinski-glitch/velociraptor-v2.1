@@ -27,7 +27,6 @@ class FloatingView(private val service: LimitService) : LimitView {
     private lateinit var limitView: View
     private var limitLabelText: TextView? = null
     private lateinit var limitText: TextView
-    private lateinit var limitSourceText: TextView
     private lateinit var speedometerView: View
     private lateinit var arcView: ArcProgressView
     private lateinit var speedometerText: TextView
@@ -88,7 +87,6 @@ class FloatingView(private val service: LimitService) : LimitView {
 
         limitView = floatingView.findViewById(R.id.limit)
         limitText = floatingView.findViewById(R.id.limit_text)
-        limitSourceText = floatingView.findViewById(R.id.limit_source_text)
         speedometerView = floatingView.findViewById(R.id.speedometer)
         arcView = floatingView.findViewById(R.id.arcview)
         speedometerText = floatingView.findViewById(R.id.speed)
@@ -226,9 +224,8 @@ class FloatingView(private val service: LimitService) : LimitView {
         }
     }
 
-    override fun setLimit(limit: String, source: String) {
+    override fun setLimit(limit: String) {
         limitText.text = limit
-        limitSourceText.text = source
     }
 
     override fun updatePrefs() {
@@ -301,9 +298,6 @@ class FloatingView(private val service: LimitService) : LimitView {
 
         var labelTextSize = 12 * speedLimitSize
         limitLabelText?.setTextSize(TypedValue.COMPLEX_UNIT_DIP, labelTextSize)
-
-        val sourceTextSize = 8 * speedLimitSize
-        limitSourceText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sourceTextSize)
 
         val speedometerSize = PrefUtils.getSpeedometerSize(service)
 

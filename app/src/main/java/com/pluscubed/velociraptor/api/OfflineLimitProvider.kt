@@ -14,6 +14,14 @@ class OfflineLimitProvider(
 ) : LimitProvider {
 
     private var database: SQLiteDatabase? = null
+    private var closed = false
+
+    @Synchronized
+    fun close() {
+        closed = true
+        database?.close()
+        database = null
+    }
 
     private data class Candidate(
         val name: String,
@@ -24,6 +32,7 @@ class OfflineLimitProvider(
     )
 
     private fun openDatabase(): SQLiteDatabase {
+        check(!closed) { "Offline provider closed" }
         database?.let {
             if (it.isOpen) return it
         }
@@ -87,7 +96,9 @@ class OfflineLimitProvider(
         val candidates = mutableListOf<Candidate>()
 
         val sql = """
-            SELECT s.*
+            SELECT s.name, s.road, s.geometry, s.direction,
+                   s.forward_limit, s.backward_limit,
+                   s.forward_source, s.backward_source
             FROM spatial r
             JOIN segments s ON s.id = r.id
             WHERE r.min_lon <= ?
@@ -272,10 +283,13 @@ class OfflineLimitProvider(
             origin = when {
                 best.limit <= 0 ->
                     LimitResponse.ORIGIN_INVALID
-                best.source == "explicit" ->
-                    LimitResponse.ORIGIN_OFFLINE_EXPLICIT
-                else ->
+                best.source == "default" ||
+                    best.source.startsWith("KRESZ_") ||
+                    best.source.startsWith("ESTIMATE_") ||
+                    best.source.isBlank() ->
                     LimitResponse.ORIGIN_OFFLINE_DEFAULT
+                else ->
+                    LimitResponse.ORIGIN_OFFLINE_EXPLICIT
             },
             debugInfo = "Offline source: ${best.source}"
         )
