@@ -178,6 +178,8 @@ class FloatingView(
         view.requestLayout()
     }
 
+    fun isWindowAttached(): Boolean = floatingView.isAttachedToWindow
+
     fun setAgamaForeground(isAgama: Boolean) {
         if (agamaForeground == isAgama) return
         floatingTouchListener.cancelGesture()

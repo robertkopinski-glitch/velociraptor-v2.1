@@ -15,6 +15,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
+import com.pluscubed.velociraptor.detection.AppDetectionService
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -52,6 +54,7 @@ class LimitService : LifecycleService() {
     private var limitFetcher: LimitFetcher? = null
 
     private var isRunning: Boolean = false
+    private var notificationStarted = false
     private var isStartedFromNotification: Boolean = false
     private var isLimitHidden: Boolean = false
     private var foregroundPackage: String? = null
@@ -66,39 +69,68 @@ class LimitService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
-        if (Utils.isLocationPermissionGranted(applicationContext)) {
-            startNotification()
-        }
+        activeInstance = this
     }
 
     @SuppressLint("InflateParams")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent != null) {
-            if (!isStartedFromNotification && intent.getBooleanExtra(EXTRA_CLOSE, false)
-                || intent.getBooleanExtra(EXTRA_NOTIF_CLOSE, false)
+        super.onStartCommand(intent, flags, startId)
+        val command = intent ?: run {
+            val name = AppDetectionService.get()?.recoveryPackage()
+            if (name == null) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            Log.i("VeloRecovery", "Sticky service restart: $name")
+            Intent(this, LimitService::class.java)
+                .putExtra(EXTRA_FOREGROUND_PACKAGE, name)
+                .putExtra(EXTRA_RECOVER, true)
+        }
+        run {
+            if (!isStartedFromNotification && command.getBooleanExtra(EXTRA_CLOSE, false)
+                || command.getBooleanExtra(EXTRA_NOTIF_CLOSE, false)
             ) {
                 onStop()
                 stopSelf()
-                return super.onStartCommand(intent, flags, startId)
+                return START_NOT_STICKY
             }
 
-            if (intent.hasExtra(EXTRA_FOREGROUND_PACKAGE)) {
-                foregroundPackage = intent.getStringExtra(EXTRA_FOREGROUND_PACKAGE)
+            if (!prequisitesMet()) return START_NOT_STICKY
+            if (!notificationStarted) {
+                try {
+                    startNotification()
+                    notificationStarted = true
+                } catch (e: RuntimeException) {
+                    Log.w("VeloRecovery", "Foreground start rejected", e)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
+
+            if (command.hasExtra(EXTRA_FOREGROUND_PACKAGE)) {
+                foregroundPackage = command.getStringExtra(EXTRA_FOREGROUND_PACKAGE)
             }
             val isAgama = foregroundPackage == SpeedLimitWidget.AGAMA_PACKAGE
-            val viewType = intent.getIntExtra(EXTRA_VIEW, VIEW_FLOATING)
-            if (viewType != speedLimitViewType) {
+            val viewType = command.getIntExtra(EXTRA_VIEW, VIEW_FLOATING)
+            val recoverDetached = command.getBooleanExtra(EXTRA_RECOVER, false)
+                && (speedLimitView as? FloatingView)?.isWindowAttached() != true
+            if (speedLimitView == null || viewType != speedLimitViewType || recoverDetached) {
+                speedLimitView?.stop()
                 speedLimitViewType = viewType
 
                 when (speedLimitViewType) {
                     VIEW_FLOATING -> speedLimitView = FloatingView(this, isAgama)
                 }
+                if (isRunning) {
+                    updateLimitView()
+                    updateSpeedometer(lastLocationWithSpeed)
+                }
             } else {
                 (speedLimitView as? FloatingView)?.setAgamaForeground(isAgama)
             }
 
-            if (intent.extras != null && intent.extras!!.containsKey(EXTRA_HIDE_LIMIT)) {
-                isLimitHidden = intent.getBooleanExtra(EXTRA_HIDE_LIMIT, false)
+            if (command.extras != null && command.extras!!.containsKey(EXTRA_HIDE_LIMIT)) {
+                isLimitHidden = command.getBooleanExtra(EXTRA_HIDE_LIMIT, false)
                 if (isLimitHidden) {
                     speedLimitJob?.cancel()
                     currentLimitResponse = null
@@ -107,9 +139,9 @@ class LimitService : LifecycleService() {
                 }
             }
 
-            if (intent.getBooleanExtra(EXTRA_NOTIF_START, false)) {
+            if (command.getBooleanExtra(EXTRA_NOTIF_START, false)) {
                 isStartedFromNotification = true
-            } else if (intent.getBooleanExtra(EXTRA_PREF_CHANGE, false)) {
+            } else if (command.getBooleanExtra(EXTRA_PREF_CHANGE, false)) {
                 speedLimitView?.updatePrefs()
 
                 forceRefetch()
@@ -119,9 +151,11 @@ class LimitService : LifecycleService() {
         }
 
         applyLimitVisibility()
-        if (isRunning || !prequisitesMet() || speedLimitView == null) {
-            return super.onStartCommand(intent, flags, startId)
+        if (speedLimitView == null) {
+            stopSelf()
+            return START_NOT_STICKY
         }
+        if (isRunning) return START_STICKY
 
         isRunning = true
 
@@ -148,10 +182,17 @@ class LimitService : LifecycleService() {
                 locationRequest,
                 locationCallback!!,
                 Looper.myLooper()
-            )
-        } catch (_: SecurityException) {}
+            ).addOnFailureListener { error ->
+                Log.w("VeloRecovery", "Location registration failed", error)
+                if (activeInstance === this && isRunning) stopSelf()
+            }
+        } catch (e: SecurityException) {
+            Log.w("VeloRecovery", "Location registration rejected", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
-        return super.onStartCommand(intent, flags, startId)
+        return START_STICKY
     }
 
     private fun forceRefetch() {
@@ -441,6 +482,7 @@ class LimitService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         onStop()
         super.onDestroy()
     }
@@ -488,6 +530,16 @@ class LimitService : LifecycleService() {
     }
 
     companion object {
+        private var activeInstance: LimitService? = null
+
+        @JvmStatic
+        fun isHealthyFor(packageName: String): Boolean =
+            activeInstance?.let {
+                it.isRunning && it.foregroundPackage == packageName &&
+                    (it.speedLimitView as? FloatingView)?.isWindowAttached() == true
+            } ?: false
+
+        const val EXTRA_RECOVER = "com.pluscubed.velociraptor.EXTRA_RECOVER"
         const val PENDING_SETTINGS = 5
 
         const val EXTRA_NOTIF_START = "com.pluscubed.velociraptor.EXTRA_NOTIF_START"
