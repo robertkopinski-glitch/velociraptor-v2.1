@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
         TextView title = label("VELOCIRAPTOR  /  OFFLINE PRÓBA", 25, Color.WHITE);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         root.addView(title);
-        root.addView(label("0.3  •  Offline adatbázis + belső CAN önteszt", 14, Color.rgb(153, 182, 209)));
+        root.addView(label("0.4  •  Offline útszakasz-metaadatok + belső CAN önteszt", 14, Color.rgb(153, 182, 209)));
         root.addView(label("Csak próbaadat: kézi tesztpozíció, nincs GPS. A CAN-H/L vezetékek maradjanak leválasztva. Nincs járműprotokoll vagy külső CAN-küldés.", 15, amber));
         importDb=new Button(this);
         importDb.setText("SPEEDLIMITS.DB IMPORTÁLÁSA");
@@ -88,9 +88,9 @@ public final class MainActivity extends Activity {
         root.addView(dbStatus);
         LinearLayout inputs=new LinearLayout(this);
         inputs.setOrientation(LinearLayout.HORIZONTAL);
-        latitude=field("Szélesség","47.388108");
-        longitude=field("Hosszúság","19.215973");
-        bearing=field("Irány (°)","125");
+        latitude=field("Szélesség","47.387755");
+        longitude=field("Hosszúság","19.215512");
+        bearing=field("Irány (°)","222");
         for(EditText f:new EditText[]{latitude,longitude,bearing}) inputs.addView(f,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
         root.addView(label("Szélesség / hosszúság / haladási irány (°)",14,Color.WHITE));
         root.addView(inputs);
@@ -99,6 +99,7 @@ public final class MainActivity extends Activity {
         lookupButton.setOnClickListener(v -> lookup());
         root.addView(lookupButton);
         lookupStatus=label("Itt jelenik meg a kiválasztott útszakasz, limit és adatforrás.",15,Color.WHITE);
+        lookupStatus.setTextIsSelectable(true);
         root.addView(lookupStatus);
         scan = new Button(this);
         scan.setText("UCAN ELLENŐRZÉSE");
@@ -136,7 +137,7 @@ public final class MainActivity extends Activity {
         Button copy = new Button(this);
         copy.setText("JELENTÉS MÁSOLÁSA");
         copy.setOnClickListener(v -> {
-            StringBuilder sb = new StringBuilder("Velociraptor Offline Probe 0.3\n");
+            StringBuilder sb = new StringBuilder("Velociraptor Offline Metadata 0.4\n");
             for (int i=0; i<results.getChildCount(); i++) {
                 sb.append(((TextView) results.getChildAt(i)).getText()).append("\n");
             }
@@ -317,7 +318,7 @@ public final class MainActivity extends Activity {
             // Synthetic semantic test packet, deliberately not a Nissan message.
             Calendar now=Calendar.getInstance();
             int limit=result.limit>0 && result.limit<=254?result.limit:0;
-            payload[0]='V';payload[1]=3;payload[2]=(byte)limit;
+            payload[0]='V';payload[1]=4;payload[2]=(byte)limit;
             payload[3]=(byte)now.get(Calendar.DAY_OF_MONTH);
             payload[4]=(byte)(now.get(Calendar.MONTH)+1);
             payload[5]=(byte)now.get(Calendar.HOUR_OF_DAY);
@@ -438,7 +439,7 @@ public final class MainActivity extends Activity {
         worker.execute(() -> {
             try {
                 OfflineReplay.Result r=OfflineReplay.lookup(dbFile(),lat,lon,dir);
-                String detail=String.format(Locale.US,"Próbapozíció: %.6f, %.6f / %.1f°\n",lat,lon,dir)+String.format(Locale.US,"%s | %s\nÚt: %s\nroad (nyers): %s\nForrás: %s\nIllesztési pontszám: %.2f\nsegments mezők: %s",r.limit>0?r.limit+" km/h":"---",r.status,r.roadName,r.roadClass,r.source,r.score,r.schema);
+                String detail=String.format(Locale.US,"Próbapozíció: %.6f, %.6f / %.1f°\n",lat,lon,dir)+String.format(Locale.US,"%s | %s\nÚt: %s\nroad (nyers): %s\nForrás: %s\nIllesztési pontszám: %.2f\ncategory: %s\narea: %s\ncarriageway: %s\nconditions: %s\nprovider: %s\nsegments mezők: %s",r.limit>0?r.limit+" km/h":"---",r.status,r.roadName,r.roadClass,r.source,r.score,r.category,r.area,r.carriageway,r.conditions,r.provider,r.schema);
                 runOnUiThread(() -> {lookupResult=r;lookupStatus.setText(detail);});
             }catch(Exception e){runOnUiThread(() -> lookupStatus.setText("Lekérdezési hiba: "+e));}
             finally{runOnUiThread(() -> busy(false));}
