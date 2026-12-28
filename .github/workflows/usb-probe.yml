@@ -1,7 +1,7 @@
-name: Velociraptor USB Test APK
+name: Velociraptor USB Loopback APK
 on:
   push:
-    branches: [usb-probe-v0.1]
+    branches: [usb-loopback-v0.2]
     paths:
       - 'usb-probe/**'
       - '.github/workflows/usb-probe.yml'
@@ -24,9 +24,9 @@ jobs:
       - name: Prepare APK
         run: |
           mkdir -p dist
-          cp usb-probe/build/outputs/apk/debug/*.apk dist/Velociraptor_USB_Test_0.1.apk
+          cp usb-probe/build/outputs/apk/debug/*.apk dist/Velociraptor_USB_Loopback_0.2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Velociraptor_USB_Test_0.1
-          path: dist/Velociraptor_USB_Test_0.1.apk
+          name: Velociraptor_USB_Loopback_0.2
+          path: dist/Velociraptor_USB_Loopback_0.2.apk
           if-no-files-found: error
