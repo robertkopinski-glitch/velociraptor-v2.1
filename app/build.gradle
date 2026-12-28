@@ -46,8 +46,8 @@ android {
         applicationId "com.pluscubed.velociraptor"
         minSdk 23
         targetSdk 34
-        versionCode 64
-        versionName "3.4 - offline"
+        versionCode 65
+        versionName "3.5 - offline"
         vectorDrawables.useSupportLibrary = true
         manifestPlaceholders = [appName: "@string/app_name"]
 
@@ -98,6 +98,7 @@ android {
         viewBinding true
         buildConfig true
     }
+
 }
 
 ext {

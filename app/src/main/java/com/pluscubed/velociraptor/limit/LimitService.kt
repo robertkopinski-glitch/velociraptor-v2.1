@@ -30,6 +30,14 @@ import com.pluscubed.velociraptor.utils.NotificationUtils
 import com.pluscubed.velociraptor.utils.PrefUtils
 import com.pluscubed.velociraptor.utils.Utils
 import com.pluscubed.velociraptor.widget.SpeedLimitWidget
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.os.Build
+import com.pluscubed.velociraptor.can.NissanTsrCanSender
 import kotlinx.coroutines.*
 import timber.log.Timber
 import java.util.*
@@ -61,6 +69,32 @@ class LimitService : LifecycleService() {
     private val displayState = LimitDisplayState()
     private val displayHandler = Handler(Looper.getMainLooper())
     private val expireDisplay: Runnable = Runnable { updateLimitView() }
+        // --- Nissan Qashqai J11 CAN2 (UCAN) integráció ---
+    private val canSender = NissanTsrCanSender()
+    private var usbConnection: UsbDeviceConnection? = null
+    private var usbInterface: UsbInterface? = null
+    private var usbReceiverRegistered = false
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED,
+                ACTION_USB_PERMISSION -> connectUcanIfAvailable()
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    val dev = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                    }
+                    if (dev != null && dev.vendorId == 0x1D50 && dev.productId == 0x606F) {
+                        disconnectUcan()
+                    }
+                }
+            }
+        }
+    }
+
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
@@ -162,6 +196,8 @@ class LimitService : LifecycleService() {
         debuggingRequestInfo = ""
 
         limitFetcher = LimitFetcher(this)
+             registerUsbReceiver()
+     connectUcanIfAvailable()
 
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
@@ -197,6 +233,7 @@ class LimitService : LifecycleService() {
 
     private fun forceRefetch() {
         speedLimitJob?.cancel()
+
         lastLocationWithFetchAttempt = null
     }
 
@@ -362,6 +399,15 @@ class LimitService : LifecycleService() {
         val text = if (speedLimit > 0 && !isLimitHidden) convertToUiSpeed(speedLimit).toString() else "--"
         speedLimitView?.setLimit(text)
         SpeedLimitWidget.publish(this, text)
+             val effectiveSpeed = if (speedLimit > 0 && !isLimitHidden) speedLimit else 0
+     val debug = currentLimitResponse?.debugInfo ?: ""
+     val isUrban = when {
+         debug.contains("Belterület", ignoreCase = true) -> true
+         debug.contains("Külterület", ignoreCase = true) -> false
+         else -> effectiveSpeed in 1..50
+     }
+     canSender.updateSpeedLimit(effectiveSpeed, isUrban)
+
         displayHandler.removeCallbacks(expireDisplay)
         if (!isLimitHidden) {
             displayState.expiresAtMs?.let { deadline ->
@@ -489,6 +535,8 @@ class LimitService : LifecycleService() {
 
     private fun onStop() {
         speedLimitJob?.cancel()
+        unregisterUsbReceiver()
+        disconnectUcan()
         speedLimitJob = null
         currentLimitResponse = null
         displayState.reset()
@@ -528,6 +576,69 @@ class LimitService : LifecycleService() {
             speedLimitView!!.changeConfig()
         }
     }
+ private fun registerUsbReceiver() {
+     if (usbReceiverRegistered) return
+     val filter = IntentFilter().apply {
+         addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+         addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+         addAction(ACTION_USB_PERMISSION)
+     }
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+         registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+     } else {
+         registerReceiver(usbReceiver, filter)
+     }
+     usbReceiverRegistered = true
+ }
+
+ private fun unregisterUsbReceiver() {
+     if (!usbReceiverRegistered) return
+     try {
+         unregisterReceiver(usbReceiver)
+     } catch (ignore: Exception) {}
+     usbReceiverRegistered = false
+ }
+
+ private fun connectUcanIfAvailable() {
+     if (canSender.isRunning) return
+     val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
+     val ucan = usbManager.deviceList.values.firstOrNull {
+         it.vendorId == 0x1D50 && it.productId == 0x606F
+     } ?: return
+
+     if (!usbManager.hasPermission(ucan)) {
+         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+         val pi = PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_PERMISSION), flags)
+         usbManager.requestPermission(ucan, pi)
+         return
+     }
+
+     try {
+         val iface = ucan.getInterface(0)
+         val conn = usbManager.openDevice(ucan) ?: return
+         if (!conn.claimInterface(iface, true)) {
+             conn.close()
+             return
+         }
+         usbInterface = iface
+         usbConnection = conn
+         canSender.start(conn, iface)
+         Log.i("VeloCAN", "UCAN csatlakoztatva, 0x5C6 adás aktív.")
+     } catch (e: Exception) {
+         Log.e("VeloCAN", "UCAN indítási hiba", e)
+         disconnectUcan()
+     }
+ }
+
+ private fun disconnectUcan() {
+     canSender.stop(usbConnection, usbInterface)
+     try {
+         usbInterface?.let { usbConnection?.releaseInterface(it) }
+         usbConnection?.close()
+     } catch (ignore: Exception) {}
+     usbInterface = null
+     usbConnection = null
+ }
 
     companion object {
         private var activeInstance: LimitService? = null
@@ -554,5 +665,7 @@ class LimitService : LifecycleService() {
         const val EXTRA_HIDE_LIMIT = "com.pluscubed.velociraptor.HIDE_LIMIT"
 
         private const val NOTIFICATION_FOREGROUND = 303
+             private const val ACTION_USB_PERMISSION = "com.pluscubed.velociraptor.USB_PERMISSION"
+
     }
 }
