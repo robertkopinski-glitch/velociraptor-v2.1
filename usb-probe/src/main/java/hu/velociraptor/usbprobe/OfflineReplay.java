@@ -1,0 +1,83 @@
+package hu.velociraptor.usbprobe;
+
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import org.json.JSONArray;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/** Offline-v3.4 road matching port, for manually supplied test positions only. */
+final class OfflineReplay {
+    static final class Result {
+        final int limit;
+        final String roadName, roadClass, source, status, schema;
+        final double score;
+        Result(int limit, String name, String roadClass, String source, String status, String schema, double score) {
+            this.limit=limit; this.roadName=name; this.roadClass=roadClass; this.source=source;
+            this.status=status;this.schema=schema;this.score=score;
+        }
+        int sourceCategory() {
+            if(limit<=0)return 0;
+            return source.equals("default") || source.startsWith("KRESZ_") || source.startsWith("ESTIMATE_") || source.isEmpty() ? 2 : 1;
+        }
+    }
+    private static String safe(Cursor c,int i){return c.isNull(i)?"":c.getString(i);}
+    static String validate(File file) {
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getAbsolutePath(),null,SQLiteDatabase.OPEN_READONLY)) {
+            StringBuilder schema=new StringBuilder();
+            try(Cursor c=db.rawQuery("PRAGMA table_info(segments)",null)){
+                while(c.moveToNext()){if(schema.length()!=0)schema.append(", ");schema.append(c.getString(1));}
+            }
+            try(Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source FROM spatial r JOIN segments s ON s.id=r.id LIMIT 1",null)){
+                if(!c.moveToFirst())throw new IllegalArgumentException("Üres segments/spatial adatbázis");
+            }
+            return schema.toString();
+        }
+    }
+    static Result lookup(File file,double lat,double lon,double direction) throws Exception {
+        if(!Double.isFinite(lat)||!Double.isFinite(lon)||!Double.isFinite(direction)||Math.abs(lat)>=89.0||Math.abs(lon)>180)
+            throw new IllegalArgumentException("Érvénytelen próbapozíció");
+        double bearing=((direction%360)+360)%360, sy=111195.0,sx=sy*Math.cos(Math.toRadians(lat)),radius=30;
+        List<Result> candidates=new ArrayList<>();
+        String schema=validate(file);
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getAbsolutePath(),null,SQLiteDatabase.OPEN_READONLY);
+            Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source FROM spatial r JOIN segments s ON s.id=r.id WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?",
+                new String[]{Double.toString(lon+radius/sx),Double.toString(lon-radius/sx),Double.toString(lat+radius/sy),Double.toString(lat-radius/sy)})) {
+            while(c.moveToNext()) {
+                JSONArray geometry=new JSONArray(c.getString(2));
+                double dist=Double.POSITIVE_INFINITY, head=0;
+                for(int i=0;i<geometry.length()-1;i++) {
+                    JSONArray a=geometry.getJSONArray(i),b=geometry.getJSONArray(i+1);
+                    double x=(a.getDouble(0)-lon)*sx,y=(a.getDouble(1)-lat)*sy;
+                    double dx=(b.getDouble(0)-a.getDouble(0))*sx,dy=(b.getDouble(1)-a.getDouble(1))*sy;
+                    double q=dx*dx+dy*dy;if(q==0)continue;
+                    double t=Math.min(1,Math.max(0,-(x*dx+y*dy)/q));
+                    double d=Math.hypot(x+t*dx,y+t*dy);
+                    if(d<dist){dist=d;head=(Math.toDegrees(Math.atan2(dx,dy))+360)%360;}
+                }
+                if(dist>radius)continue;
+                double delta=Math.abs((bearing-head+540)%360-180),angle=Math.min(delta,180-delta);
+                if(angle>65)continue;
+                boolean forward=delta<=90;
+                int dir=c.getInt(3);
+                if(dir!=0&&(forward?1:-1)!=dir)continue;
+                int index=forward?4:5;
+                int limit=c.isNull(index)?-1:c.getInt(index);
+                String road=safe(c,1),name=safe(c,0);
+                if(name.trim().isEmpty())name=road;
+                candidates.add(new Result(limit,name,road,safe(c,forward?6:7),"Offline találat",schema,dist+angle*0.25));
+            }
+        }
+        candidates.sort(Comparator.comparingDouble(a->a.score));
+        if(candidates.isEmpty())return new Result(-1,"","","","Nincs illeszkedő út",schema,0);
+        Result best=candidates.get(0);
+        for(int i=1;i<candidates.size();i++){
+            Result x=candidates.get(i);
+            if(x.score-best.score<5&&x.limit!=best.limit)return new Result(-1,"","","","Bizonytalan útillesztés",schema,0);
+        }
+        return best;
+    }
+}
