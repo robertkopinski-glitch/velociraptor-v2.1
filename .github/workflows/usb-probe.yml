@@ -1,7 +1,7 @@
-name: Velociraptor Offline Probe APK
+name: Velociraptor Offline Metadata APK
 on:
   push:
-    branches: [usb-offline-replay-v0.3]
+    branches: [usb-offline-metadata-v0.4]
     paths:
       - 'usb-probe/**'
       - '.github/workflows/usb-probe.yml'
@@ -24,9 +24,9 @@ jobs:
       - name: Prepare APK
         run: |
           mkdir -p dist
-          cp usb-probe/build/outputs/apk/debug/*.apk dist/Velociraptor_Offline_Probe_0.3.apk
+          cp usb-probe/build/outputs/apk/debug/*.apk dist/Velociraptor_Offline_Metadata_0.4.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Velociraptor_Offline_Probe_0.3
-          path: dist/Velociraptor_Offline_Probe_0.3.apk
+          name: Velociraptor_Offline_Metadata_0.4
+          path: dist/Velociraptor_Offline_Metadata_0.4.apk
           if-no-files-found: error
