@@ -15,7 +15,13 @@ final class OfflineReplay {
         final int limit;
         final String roadName, roadClass, source, status, schema;
         final double score;
+        final String category, area, carriageway, conditions, provider;
         Result(int limit, String name, String roadClass, String source, String status, String schema, double score) {
+            this(limit,name,roadClass,source,status,schema,score,"[nincs találat]","[nincs találat]","[nincs találat]","[nincs találat]","[nincs találat]");
+        }
+        Result(int limit, String name, String roadClass, String source, String status, String schema, double score,
+               String category, String area, String carriageway, String conditions, String provider) {
+            this.category=category;this.area=area;this.carriageway=carriageway;this.conditions=conditions;this.provider=provider;
             this.limit=limit; this.roadName=name; this.roadClass=roadClass; this.source=source;
             this.status=status;this.schema=schema;this.score=score;
         }
@@ -25,13 +31,19 @@ final class OfflineReplay {
         }
     }
     private static String safe(Cursor c,int i){return c.isNull(i)?"":c.getString(i);}
+    private static String raw(Cursor c,int i){
+        if(c.isNull(i))return "[NULL]";
+        if(c.getType(i)==Cursor.FIELD_TYPE_BLOB)return "[BLOB: "+c.getBlob(i).length+" bájt]";
+        String s=c.getString(i);
+        return s.isEmpty()?"[üres]":s;
+    }
     static String validate(File file) {
         try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getAbsolutePath(),null,SQLiteDatabase.OPEN_READONLY)) {
             StringBuilder schema=new StringBuilder();
             try(Cursor c=db.rawQuery("PRAGMA table_info(segments)",null)){
                 while(c.moveToNext()){if(schema.length()!=0)schema.append(", ");schema.append(c.getString(1));}
             }
-            try(Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source FROM spatial r JOIN segments s ON s.id=r.id LIMIT 1",null)){
+            try(Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source,s.category,s.area,s.carriageway,s.conditions,s.provider FROM spatial r JOIN segments s ON s.id=r.id LIMIT 1",null)){
                 if(!c.moveToFirst())throw new IllegalArgumentException("Üres segments/spatial adatbázis");
             }
             return schema.toString();
@@ -44,7 +56,7 @@ final class OfflineReplay {
         List<Result> candidates=new ArrayList<>();
         String schema=validate(file);
         try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getAbsolutePath(),null,SQLiteDatabase.OPEN_READONLY);
-            Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source FROM spatial r JOIN segments s ON s.id=r.id WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?",
+            Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source,s.category,s.area,s.carriageway,s.conditions,s.provider FROM spatial r JOIN segments s ON s.id=r.id WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?",
                 new String[]{Double.toString(lon+radius/sx),Double.toString(lon-radius/sx),Double.toString(lat+radius/sy),Double.toString(lat-radius/sy)})) {
             while(c.moveToNext()) {
                 JSONArray geometry=new JSONArray(c.getString(2));
@@ -68,7 +80,7 @@ final class OfflineReplay {
                 int limit=c.isNull(index)?-1:c.getInt(index);
                 String road=safe(c,1),name=safe(c,0);
                 if(name.trim().isEmpty())name=road;
-                candidates.add(new Result(limit,name,road,safe(c,forward?6:7),"Offline találat",schema,dist+angle*0.25));
+                candidates.add(new Result(limit,name,road,safe(c,forward?6:7),"Offline találat",schema,dist+angle*0.25,raw(c,8),raw(c,9),raw(c,10),raw(c,11),raw(c,12)));
             }
         }
         candidates.sort(Comparator.comparingDouble(a->a.score));
