@@ -15,15 +15,45 @@ final class OfflineReplay {
         final int limit;
         final String roadName, roadClass, source, status, schema;
         final double score;
-        final String category, area, carriageway, conditions, provider;
+        final String category, area, carriageway, conditions, provider, areaSource;
         Result(int limit, String name, String roadClass, String source, String status, String schema, double score) {
-            this(limit,name,roadClass,source,status,schema,score,"[nincs találat]","[nincs találat]","[nincs találat]","[nincs találat]","[nincs találat]");
+            this(limit,name,roadClass,source,status,schema,score,"[nincs találat]","[nincs találat]","[nincs találat]","[nincs találat]","[nincs találat]","[nincs találat]");
         }
         Result(int limit, String name, String roadClass, String source, String status, String schema, double score,
-               String category, String area, String carriageway, String conditions, String provider) {
+               String category, String area, String carriageway, String conditions, String provider, String areaSource) {
+            this.areaSource=areaSource;
             this.category=category;this.area=area;this.carriageway=carriageway;this.conditions=conditions;this.provider=provider;
             this.limit=limit; this.roadName=name; this.roadClass=roadClass; this.source=source;
             this.status=status;this.schema=schema;this.score=score;
+        }
+        // Diagnostic taxonomy only; never vehicle wire codes.
+        int roadKind() {
+            switch(category.trim().toLowerCase(Locale.ROOT)) {
+                case "1": case "motorway": return 2;
+                case "2": return 3;
+                case "trunk": return 4;
+                case "8": return 5;
+                case "9": return 6;
+                case "p": return 7;
+                case "3":case "4":case "5":case "6":case "7":
+                case "primary":case "secondary":case "tertiary":case "residential":
+                case "service":case "unclassified":case "living_street":return 1;
+                default:return 0;
+            }
+        }
+        String roadKindLabel(){
+            return new String[]{"Ismeretlen","Normál út","Autópálya-kategória","Autóút (KUTKA)","Trunk (térképi főút; jogi státusz nem igazolt)","Gyorsforgalmi csomóponti ág","Egyéb csomóponti ág","Pihenő út"}[roadKind()];
+        }
+        int areaKind(){
+            if(!area.equals("urban") && !area.equals("rural"))return 0;
+            boolean original=areaSource.equals("V35_ORIGINAL");
+            if(original)return area.equals("urban")?1:2;
+            if(areaSource.equals("POLYGON_INSIDE_ESTIMATE") && area.equals("urban"))return 3;
+            if(areaSource.equals("POLYGON_OUTSIDE_ESTIMATE") && area.equals("rural"))return 4;
+            return area.equals("urban")?5:6;
+        }
+        String areaKindLabel(){
+            return new String[]{"Ismeretlen","Belterület – eredeti DB","Külterület – eredeti DB","Belterület – poligonbecslés","Külterület – poligonbecslés","Belterület – eredete nem azonosított","Külterület – eredete nem azonosított"}[areaKind()];
         }
         int sourceCategory() {
             if(limit<=0)return 0;
@@ -55,8 +85,9 @@ final class OfflineReplay {
         double bearing=((direction%360)+360)%360, sy=111195.0,sx=sy*Math.cos(Math.toRadians(lat)),radius=30;
         List<Result> candidates=new ArrayList<>();
         String schema=validate(file);
+        String areaSourceExpr=java.util.Arrays.asList(schema.split(", ")).contains("area_source")?"s.area_source":"NULL";
         try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getAbsolutePath(),null,SQLiteDatabase.OPEN_READONLY);
-            Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source,s.category,s.area,s.carriageway,s.conditions,s.provider FROM spatial r JOIN segments s ON s.id=r.id WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?",
+            Cursor c=db.rawQuery("SELECT s.name,s.road,s.geometry,s.direction,s.forward_limit,s.backward_limit,s.forward_source,s.backward_source,s.category,s.area,s.carriageway,s.conditions,s.provider, "+areaSourceExpr+" FROM spatial r JOIN segments s ON s.id=r.id WHERE r.min_lon <= ? AND r.max_lon >= ? AND r.min_lat <= ? AND r.max_lat >= ?",
                 new String[]{Double.toString(lon+radius/sx),Double.toString(lon-radius/sx),Double.toString(lat+radius/sy),Double.toString(lat-radius/sy)})) {
             while(c.moveToNext()) {
                 JSONArray geometry=new JSONArray(c.getString(2));
@@ -80,7 +111,7 @@ final class OfflineReplay {
                 int limit=c.isNull(index)?-1:c.getInt(index);
                 String road=safe(c,1),name=safe(c,0);
                 if(name.trim().isEmpty())name=road;
-                candidates.add(new Result(limit,name,road,safe(c,forward?6:7),"Offline találat",schema,dist+angle*0.25,raw(c,8),raw(c,9),raw(c,10),raw(c,11),raw(c,12)));
+                candidates.add(new Result(limit,name,road,safe(c,forward?6:7),"Offline találat",schema,dist+angle*0.25,raw(c,8),raw(c,9),raw(c,10),raw(c,11),raw(c,12),raw(c,13)));
             }
         }
         candidates.sort(Comparator.comparingDouble(a->a.score));
