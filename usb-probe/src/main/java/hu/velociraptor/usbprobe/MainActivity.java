@@ -15,6 +15,10 @@ import android.hardware.usb.*;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import java.io.File;
+import java.io.InputStream;
+import java.io.FileOutputStream;
+import java.util.Calendar;
 import java.util.Arrays;
 import java.security.SecureRandom;
 import android.view.ViewGroup;
@@ -33,6 +37,11 @@ public final class MainActivity extends Activity {
     private Button scan;
     private Button loop;
     private CheckBox disconnected;
+    private Button importDb, lookupButton;
+    private EditText latitude, longitude, bearing;
+    private TextView dbStatus, lookupStatus;
+    private OfflineReplay.Result lookupResult;
+    private static final int PICK_DB=41;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final int green = Color.rgb(104, 221, 161), amber = Color.rgb(255, 201, 111);
     private boolean running;
@@ -60,11 +69,37 @@ public final class MainActivity extends Activity {
         root.setPadding(dp(24), dp(18), dp(24), dp(22));
         root.setBackgroundColor(Color.rgb(12, 24, 39));
         scroll.addView(root);
-        TextView title = label("VELOCIRAPTOR  /  USB LOOPBACK", 25, Color.WHITE);
+        TextView title = label("VELOCIRAPTOR  /  OFFLINE PRÓBA", 25, Color.WHITE);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         root.addView(title);
-        root.addView(label("0.2  •  Belső CAN önteszt", 14, Color.rgb(153, 182, 209)));
-        root.addView(label("Csak USB. A CAN-H és CAN-L fizikailag legyen leválasztva. Egyetlen mesterséges tesztkeret, kizárólag csendes belső loopback módban.", 15, amber));
+        root.addView(label("0.3  •  Offline adatbázis + belső CAN önteszt", 14, Color.rgb(153, 182, 209)));
+        root.addView(label("Csak próbaadat: kézi tesztpozíció, nincs GPS. A CAN-H/L vezetékek maradjanak leválasztva. Nincs járműprotokoll vagy külső CAN-küldés.", 15, amber));
+        importDb=new Button(this);
+        importDb.setText("SPEEDLIMITS.DB IMPORTÁLÁSA");
+        importDb.setOnClickListener(v -> {
+            if (running) return;
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            try {startActivityForResult(i,PICK_DB);} catch(Exception e){dbStatus.setText(e.toString());}
+        });
+        root.addView(importDb);
+        dbStatus=label(dbFile().exists()?"Offline DB: importálva":"Offline DB: nincs importálva",15,Color.WHITE);
+        root.addView(dbStatus);
+        LinearLayout inputs=new LinearLayout(this);
+        inputs.setOrientation(LinearLayout.HORIZONTAL);
+        latitude=field("Szélesség","47.388108");
+        longitude=field("Hosszúság","19.215973");
+        bearing=field("Irány (°)","125");
+        for(EditText f:new EditText[]{latitude,longitude,bearing}) inputs.addView(f,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+        root.addView(label("Szélesség / hosszúság / haladási irány (°)",14,Color.WHITE));
+        root.addView(inputs);
+        lookupButton=new Button(this);
+        lookupButton.setText("KÉZI PRÓBAPOZÍCIÓ LEKÉRDEZÉSE");
+        lookupButton.setOnClickListener(v -> lookup());
+        root.addView(lookupButton);
+        lookupStatus=label("Itt jelenik meg a kiválasztott útszakasz, limit és adatforrás.",15,Color.WHITE);
+        root.addView(lookupStatus);
         scan = new Button(this);
         scan.setText("UCAN ELLENŐRZÉSE");
         scan.setOnClickListener(v -> runScan(true));
@@ -74,13 +109,23 @@ public final class MainActivity extends Activity {
         disconnected.setTextColor(Color.WHITE);
         root.addView(disconnected);
         loop = new Button(this);
-        loop.setText("BELSŐ LOOPBACK TESZT");
+        loop.setText("OFFLINE EREDMÉNY BELSŐ LOOPBACK TESZTJE");
         loop.setEnabled(false);
-        disconnected.setOnCheckedChangeListener((button, checked) -> loop.setEnabled(checked && !running));
+        disconnected.setOnCheckedChangeListener((button, checked) -> loop.setEnabled(checked && !running && lookupResult!=null));
         loop.setOnClickListener(v -> {
             if (disconnected.isChecked()) runScan(false, true);
         });
         root.addView(loop);
+        android.text.TextWatcher invalidate = new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                lookupResult=null;
+                loop.setEnabled(false);
+                lookupStatus.setText("Módosult próbapozíció – kérdezd le újra.");
+            }
+            public void afterTextChanged(android.text.Editable s){}
+        };
+        latitude.addTextChangedListener(invalidate);longitude.addTextChangedListener(invalidate);bearing.addTextChangedListener(invalidate);
         results = new LinearLayout(this);
         results.setOrientation(LinearLayout.VERTICAL);
         root.addView(results);
@@ -91,11 +136,11 @@ public final class MainActivity extends Activity {
         Button copy = new Button(this);
         copy.setText("JELENTÉS MÁSOLÁSA");
         copy.setOnClickListener(v -> {
-            StringBuilder sb = new StringBuilder("Velociraptor USB Loopback 0.2\n");
+            StringBuilder sb = new StringBuilder("Velociraptor Offline Probe 0.3\n");
             for (int i=0; i<results.getChildCount(); i++) {
                 sb.append(((TextView) results.getChildAt(i)).getText()).append("\n");
             }
-            sb.append(log.getText());
+            sb.append(dbStatus.getText()).append("\n").append(lookupStatus.getText()).append("\n").append(log.getText());
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("UCAN USB report", sb.toString()));
             Toast.makeText(this, "Másolva", Toast.LENGTH_SHORT).show();
@@ -122,7 +167,7 @@ public final class MainActivity extends Activity {
     private void runScan(boolean askPermission) { runScan(askPermission, false); }
     private void runScan(boolean askPermission, boolean loopTest) {
         if (running) return;
-        if (loopTest && !disconnected.isChecked()) return;
+        if (loopTest && (!disconnected.isChecked() || lookupResult==null)) return;
         results.removeAllViews(); log.setText("");
         row("USB Host", getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST) ? "OK" : "Nincs deklarálva", getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST) ? green : amber);
         if (manager == null) { row("USB Manager", "Nem elérhető", amber); return; }
@@ -175,11 +220,12 @@ public final class MainActivity extends Activity {
         row("USB interfész","OK – bulk IN és OUT",green);
         final UsbDevice device=adapter;
         final UsbInterface iface=selected;
-        running=true; scan.setEnabled(false); loop.setEnabled(false); disconnected.setEnabled(false);
-        worker.execute(() -> probe(device, iface, loopTest));
+        final OfflineReplay.Result snapshot=loopTest?lookupResult:null;
+        busy(true);
+        worker.execute(() -> probe(device, iface, snapshot));
     }
 
-    private void probe(UsbDevice device, UsbInterface iface, boolean loopTest) {
+    private void probe(UsbDevice device, UsbInterface iface, OfflineReplay.Result snapshot) {
         UsbDeviceConnection conn=null;
         boolean claimed=false;
         try {
@@ -205,20 +251,20 @@ public final class MainActivity extends Activity {
             StringBuilder hex=new StringBuilder("GET_DEVICE_CONFIG: ");
             for(byte b: config) hex.append(String.format(Locale.US,"%02X ",b&0xff));
             runOnUiThread(() -> append(hex+"\n"));
-            if (loopTest) runInternalTest(conn, iface, channels);
+            if (snapshot!=null) runInternalTest(conn, iface, channels, snapshot);
         } catch (Exception e) { post("USB hiba",e.toString(),amber); }
         finally {
             if(conn!=null) {
                 if(claimed) conn.releaseInterface(iface);
                 conn.close();
             }
-            runOnUiThread(() -> { running=false; scan.setEnabled(true); disconnected.setEnabled(true); loop.setEnabled(disconnected.isChecked()); });
+            runOnUiThread(() -> busy(false));
         }
     }
 
     // The test has one fixed purpose: internal silent self-test. No normal-mode
     // CAN path, no vehicle-specific frames, no periodic send, no arbitrary ID/data.
-    private void runInternalTest(UsbDeviceConnection conn, UsbInterface iface, int channels) throws Exception {
+    private void runInternalTest(UsbDeviceConnection conn, UsbInterface iface, int channels, OfflineReplay.Result result) throws Exception {
         if (channels != 1) throw new Exception("Az önteszt egycsatornás UCAN-hoz készült.");
         UsbEndpoint in = null, out = null;
         for (int j=0; j<iface.getEndpointCount(); j++) {
@@ -268,7 +314,16 @@ public final class MainActivity extends Activity {
             post("Csendes loopback","Konfiguráció elfogadva",green);
             byte[] payload=new byte[8];
             new SecureRandom().nextBytes(payload);
-            payload[0]='U';payload[1]='C';payload[2]='A';payload[3]='N';
+            // Synthetic semantic test packet, deliberately not a Nissan message.
+            Calendar now=Calendar.getInstance();
+            int limit=result.limit>0 && result.limit<=254?result.limit:0;
+            payload[0]='V';payload[1]=3;payload[2]=(byte)limit;
+            payload[3]=(byte)now.get(Calendar.DAY_OF_MONTH);
+            payload[4]=(byte)(now.get(Calendar.MONTH)+1);
+            payload[5]=(byte)now.get(Calendar.HOUR_OF_DAY);
+            payload[6]=(byte)result.sourceCategory();
+            post("Próbaadat", (limit==0?"---":limit+" km/h")+" | "+now.get(Calendar.DAY_OF_MONTH)+"/"+(now.get(Calendar.MONTH)+1)+" "+now.get(Calendar.HOUR_OF_DAY)+" óra",green);
+            post("Adatforrás / road",result.source+" / "+result.roadClass,green);
             final int testId=0x7ab, echoId=1;
             byte[] frame=ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(echoId).putInt(testId).put((byte)8).put((byte)0).put((byte)0).put((byte)0)
@@ -312,6 +367,82 @@ public final class MainActivity extends Activity {
     private static void writeControl(UsbDeviceConnection c, UsbInterface i, int request, int value, byte[] payload) throws Exception {
         int n=c.controlTransfer(0x41,request,value,i.getId(),payload,payload.length,1500);
         if(n!=payload.length) throw new Exception("USB konfiguráció sikertelen. Kérés="+request+", válasz="+n);
+    }
+
+    private File dbFile(){return new File(getFilesDir(),"speedlimits.db");}
+    private EditText field(String hint,String value){
+        EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);e.setHint(hint);
+        e.setContentDescription(hint);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        return e;
+    }
+    private void busy(boolean value){
+        running=value;scan.setEnabled(!value);importDb.setEnabled(!value);lookupButton.setEnabled(!value);
+        disconnected.setEnabled(!value);loop.setEnabled(!value && disconnected.isChecked() && lookupResult!=null);
+        latitude.setEnabled(!value);longitude.setEnabled(!value);bearing.setEnabled(!value);
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=PICK_DB||result!=RESULT_OK||data==null||data.getData()==null||running)return;
+        final android.net.Uri uri=data.getData();
+        lookupResult=null;
+        lookupStatus.setText("Új adatbázis importálása...");
+        busy(true);
+        worker.execute(() -> {
+            File tmp=new File(getFilesDir(),"speedlimits.import");
+            try {
+                long n=0;
+                try(InputStream in=getContentResolver().openInputStream(uri);
+                    FileOutputStream out=new FileOutputStream(tmp)){
+                    if(in==null)throw new Exception("Az adatbázis nem olvasható.");
+                    byte[] buf=new byte[1024*1024];int k;
+                    long next=32*1024*1024L;
+                    while((k=in.read(buf))!=-1) {
+                        if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                        out.write(buf,0,k);n+=k;
+                        if(n>=next) {
+                            final long copied=n;
+                            runOnUiThread(() -> dbStatus.setText("Import: "+(copied/1024/1024)+" MiB"));
+                            next+=32*1024*1024L;
+                        }
+                    }
+                    out.getFD().sync();
+                }
+                String schema=OfflineReplay.validate(tmp);
+                if(!tmp.renameTo(dbFile()))throw new Exception("Az új adatbázis nem nevezhető át.");
+                final long size=n;
+                runOnUiThread(() -> {
+                    dbStatus.setText("Offline DB: OK ("+size/1024/1024+" MiB)");
+                    lookupStatus.setText("segments mezők: "+schema);
+                });
+            }catch(Exception e){
+                runOnUiThread(() -> { dbStatus.setText("Import hiba: "+e);lookupStatus.setText(dbFile().exists()?"A korábbi adatbázis megmaradt.":"Nincs érvényes adatbázis."); });
+            }finally{
+                tmp.delete();runOnUiThread(() -> busy(false));
+            }
+        });
+    }
+    private void lookup(){
+        if(running)return;
+        lookupResult=null;
+        loop.setEnabled(false);
+        if(!dbFile().exists()){lookupStatus.setText("Először importáld a speedlimits.db fájlt.");return;}
+        final double lat,lon,dir;
+        try{
+            lat=Double.parseDouble(latitude.getText().toString().replace(',','.'));
+            lon=Double.parseDouble(longitude.getText().toString().replace(',','.'));
+            dir=Double.parseDouble(bearing.getText().toString().replace(',','.'));
+        }catch(Exception e){lookupStatus.setText("A próba koordinátái vagy az irány hibás.");return;}
+        busy(true);
+        lookupStatus.setText("Offline lekérdezés...");
+        worker.execute(() -> {
+            try {
+                OfflineReplay.Result r=OfflineReplay.lookup(dbFile(),lat,lon,dir);
+                String detail=String.format(Locale.US,"Próbapozíció: %.6f, %.6f / %.1f°\n",lat,lon,dir)+String.format(Locale.US,"%s | %s\nÚt: %s\nroad (nyers): %s\nForrás: %s\nIllesztési pontszám: %.2f\nsegments mezők: %s",r.limit>0?r.limit+" km/h":"---",r.status,r.roadName,r.roadClass,r.source,r.score,r.schema);
+                runOnUiThread(() -> {lookupResult=r;lookupStatus.setText(detail);});
+            }catch(Exception e){runOnUiThread(() -> lookupStatus.setText("Lekérdezési hiba: "+e));}
+            finally{runOnUiThread(() -> busy(false));}
+        });
     }
 
     private int dp(int x) { return Math.round(x*getResources().getDisplayMetrics().density); }
