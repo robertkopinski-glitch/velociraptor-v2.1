@@ -1,7 +1,7 @@
-name: Velociraptor CAN Monitor APK
+name: Velociraptor Offline Monitor APK
 on:
   push:
-    branches: [usb-passive-monitor-v0.6]
+    branches: [usb-offline-monitor-v0.7]
     paths:
       - 'usb-probe/**'
       - '.github/workflows/usb-probe.yml'
@@ -24,9 +24,9 @@ jobs:
       - name: Prepare APK
         run: |
           mkdir -p dist
-          cp usb-probe/build/outputs/apk/debug/*.apk dist/Velociraptor_CAN_Monitor_0.6.apk
+          cp usb-probe/build/outputs/apk/debug/*.apk dist/Velociraptor_Offline_Monitor_0.7.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Velociraptor_CAN_Monitor_0.6
-          path: dist/Velociraptor_CAN_Monitor_0.6.apk
+          name: Velociraptor_Offline_Monitor_0.7
+          path: dist/Velociraptor_Offline_Monitor_0.7.apk
           if-no-files-found: error
