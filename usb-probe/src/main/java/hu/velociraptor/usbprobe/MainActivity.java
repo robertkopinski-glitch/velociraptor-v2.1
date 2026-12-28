@@ -20,7 +20,6 @@ import java.io.InputStream;
 import java.io.FileOutputStream;
 import java.util.Calendar;
 import java.util.Arrays;
-import java.security.SecureRandom;
 import android.view.ViewGroup;
 import android.widget.*;
 import java.util.Locale;
@@ -72,7 +71,7 @@ public final class MainActivity extends Activity {
         TextView title = label("VELOCIRAPTOR  /  OFFLINE PRÓBA", 25, Color.WHITE);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         root.addView(title);
-        root.addView(label("0.4  •  Offline útszakasz-metaadatok + belső CAN önteszt", 14, Color.rgb(153, 182, 209)));
+        root.addView(label("0.5  •  Útosztály és területi eredet + belső önteszt", 14, Color.rgb(153, 182, 209)));
         root.addView(label("Csak próbaadat: kézi tesztpozíció, nincs GPS. A CAN-H/L vezetékek maradjanak leválasztva. Nincs járműprotokoll vagy külső CAN-küldés.", 15, amber));
         importDb=new Button(this);
         importDb.setText("SPEEDLIMITS.DB IMPORTÁLÁSA");
@@ -137,7 +136,7 @@ public final class MainActivity extends Activity {
         Button copy = new Button(this);
         copy.setText("JELENTÉS MÁSOLÁSA");
         copy.setOnClickListener(v -> {
-            StringBuilder sb = new StringBuilder("Velociraptor Offline Metadata 0.4\n");
+            StringBuilder sb = new StringBuilder("Velociraptor Offline Metadata 0.5\n");
             for (int i=0; i<results.getChildCount(); i++) {
                 sb.append(((TextView) results.getChildAt(i)).getText()).append("\n");
             }
@@ -314,17 +313,21 @@ public final class MainActivity extends Activity {
             writeControl(conn,iface,2,0,words(1,3));
             post("Csendes loopback","Konfiguráció elfogadva",green);
             byte[] payload=new byte[8];
-            new SecureRandom().nextBytes(payload);
             // Synthetic semantic test packet, deliberately not a Nissan message.
             Calendar now=Calendar.getInstance();
             int limit=result.limit>0 && result.limit<=254?result.limit:0;
-            payload[0]='V';payload[1]=4;payload[2]=(byte)limit;
+            payload[0]='V';payload[1]=5;payload[2]=(byte)limit;
             payload[3]=(byte)now.get(Calendar.DAY_OF_MONTH);
             payload[4]=(byte)(now.get(Calendar.MONTH)+1);
             payload[5]=(byte)now.get(Calendar.HOUR_OF_DAY);
-            payload[6]=(byte)result.sourceCategory();
+            payload[6]=(byte)result.roadKind();
+            payload[7]=(byte)result.areaKind();
             post("Próbaadat", (limit==0?"---":limit+" km/h")+" | "+now.get(Calendar.DAY_OF_MONTH)+"/"+(now.get(Calendar.MONTH)+1)+" "+now.get(Calendar.HOUR_OF_DAY)+" óra",green);
             post("Adatforrás / road",result.source+" / "+result.roadClass,green);
+            post("Útosztály (próba)",result.roadKindLabel(),green);
+            post("Terület (próba)",result.areaKindLabel(),green);
+            post("Területi forrás",result.areaSource,green);
+            post("Tesztkeret", "Mesterséges formátum – nem járműprotokoll",green);
             final int testId=0x7ab, echoId=1;
             byte[] frame=ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(echoId).putInt(testId).put((byte)8).put((byte)0).put((byte)0).put((byte)0)
@@ -439,7 +442,7 @@ public final class MainActivity extends Activity {
         worker.execute(() -> {
             try {
                 OfflineReplay.Result r=OfflineReplay.lookup(dbFile(),lat,lon,dir);
-                String detail=String.format(Locale.US,"Próbapozíció: %.6f, %.6f / %.1f°\n",lat,lon,dir)+String.format(Locale.US,"%s | %s\nÚt: %s\nroad (nyers): %s\nForrás: %s\nIllesztési pontszám: %.2f\ncategory: %s\narea: %s\ncarriageway: %s\nconditions: %s\nprovider: %s\nsegments mezők: %s",r.limit>0?r.limit+" km/h":"---",r.status,r.roadName,r.roadClass,r.source,r.score,r.category,r.area,r.carriageway,r.conditions,r.provider,r.schema);
+                String detail=String.format(Locale.US,"Próbapozíció: %.6f, %.6f / %.1f°\n",lat,lon,dir)+String.format(Locale.US,"%s | %s\nÚt: %s\nroad (nyers): %s\nForrás: %s\nIllesztési pontszám: %.2f\ncategory: %s\narea: %s\ncarriageway: %s\nconditions: %s\nprovider: %s\nsegments mezők: %s",r.limit>0?r.limit+" km/h":"---",r.status,r.roadName,r.roadClass,r.source,r.score,r.category,r.area,r.carriageway,r.conditions,r.provider,r.schema)+"\nEgységes útosztály: "+r.roadKindLabel()+"\nTerületi besorolás: "+r.areaKindLabel()+"\narea_source: "+r.areaSource;
                 runOnUiThread(() -> {lookupResult=r;lookupStatus.setText(detail);});
             }catch(Exception e){runOnUiThread(() -> lookupStatus.setText("Lekérdezési hiba: "+e));}
             finally{runOnUiThread(() -> busy(false));}
