@@ -2,467 +2,253 @@ package hu.velociraptor.usbprobe;
 
 import android.app.Activity;
 import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.pm.PackageManager;
+import android.content.*;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.hardware.usb.*;
-import android.os.Build;
-import android.os.Bundle;
-import android.os.SystemClock;
-import java.io.File;
-import java.io.InputStream;
-import java.io.FileOutputStream;
-import java.util.Calendar;
-import java.util.Arrays;
-import android.view.ViewGroup;
+import android.os.*;
 import android.widget.*;
-import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.io.*;
+import java.nio.*;
+import java.util.*;
+import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
-    private static final String USB_PERMISSION = "hu.velociraptor.usbprobe.USB_PERMISSION";
+    private static final String PERMISSION="hu.velociraptor.usbprobe.passivemonitor.USB_PERMISSION";
+    private static final int EXPORT=41, MAX_ROWS=200000;
     private UsbManager manager;
-    private LinearLayout results;
-    private TextView log;
-    private Button scan;
-    private Button loop;
-    private CheckBox disconnected;
-    private Button importDb, lookupButton;
-    private EditText latitude, longitude, bearing;
-    private TextView dbStatus, lookupStatus;
-    private OfflineReplay.Result lookupResult;
-    private static final int PICK_DB=41;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final int green = Color.rgb(104, 221, 161), amber = Color.rgb(255, 201, 111);
-    private boolean running;
-    private boolean receiverRegistered;
-
-    private final BroadcastReceiver receiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) {
-            if (USB_PERMISSION.equals(intent.getAction())) {
-                // Check the actual OS permission, not solely the broadcast extras.
-                running = false;
-                scan.setEnabled(true);
-                if (findPermittedAdapter() != null) runScan(false);
-                else row("USB engedély", "Nincs engedély – próbáld újra", amber);
+    private Button start,stop,save;
+    private Spinner bitrate,duration;
+    private CheckBox bench;
+    private TextView status,summary;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private volatile boolean stopping;
+    private boolean running,registered;
+    private File capture;
+    private final int green=Color.rgb(104,221,161),amber=Color.rgb(255,201,111);
+    private final BroadcastReceiver receiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent i){
+            if(PERMISSION.equals(i.getAction())){
+                status.setText("USB engedély: "+(findAdapter()!=null && manager.hasPermission(findAdapter())?"OK – indítsd újra a mérést":"nincs engedély"));
             }
+            if(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction()) && running) stopping=true;
         }
     };
-
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        manager = (UsbManager) getSystemService(Context.USB_SERVICE);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        LinearLayout root = new LinearLayout(this);
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        manager=(UsbManager)getSystemService(USB_SERVICE);
+        capture=new File(getCacheDir(),"passive.csv");
+        capture.delete();
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(18), dp(24), dp(22));
-        root.setBackgroundColor(Color.rgb(12, 24, 39));
+        root.setPadding(24,18,24,24);
+        root.setBackgroundColor(Color.rgb(12,24,39));
         scroll.addView(root);
-        TextView title = label("VELOCIRAPTOR  /  OFFLINE PRÓBA", 25, Color.WHITE);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        root.addView(title);
-        root.addView(label("0.5  •  Útosztály és területi eredet + belső önteszt", 14, Color.rgb(153, 182, 209)));
-        root.addView(label("Csak próbaadat: kézi tesztpozíció, nincs GPS. A CAN-H/L vezetékek maradjanak leválasztva. Nincs járműprotokoll vagy külső CAN-küldés.", 15, amber));
-        importDb=new Button(this);
-        importDb.setText("SPEEDLIMITS.DB IMPORTÁLÁSA");
-        importDb.setOnClickListener(v -> {
-            if (running) return;
-            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            try {startActivityForResult(i,PICK_DB);} catch(Exception e){dbStatus.setText(e.toString());}
+        root.addView(label("VELOCIRAPTOR / CAN MONITOR 0.6",24,Color.WHITE));
+        root.addView(label("Passzív vétel • nincs CAN-adatküldés, nincs GPS vagy adatbázis",15,green));
+        root.addView(label("Kizárólag fizikailag leválasztott próbapad. A vételhez működő, helyesen lezárt CAN-hálózat szükséges.",15,amber));
+        bench=new CheckBox(this);
+        bench.setText("A próbapad a járműtől fizikailag leválasztva");bench.setTextColor(Color.WHITE);
+        root.addView(bench);
+        root.addView(label("Buszsebesség",14,Color.WHITE));
+        bitrate=spinner(new String[]{"125 kbit/s","250 kbit/s","500 kbit/s","1000 kbit/s"});
+        bitrate.setSelection(2);root.addView(bitrate);
+        root.addView(label("Mérés hossza",14,Color.WHITE));
+        duration=spinner(new String[]{"10 másodperc","30 másodperc","60 másodperc"});
+        duration.setSelection(1);root.addView(duration);
+        start=new Button(this);start.setText("PASSZÍV MÉRÉS INDÍTÁSA");root.addView(start);
+        stop=new Button(this);stop.setText("LEÁLLÍTÁS");root.addView(stop);
+        save=new Button(this);save.setText("CSV MENTÉSE");root.addView(save);
+        status=label("Csatlakoztasd a UCAN adaptert.",16,green);root.addView(status);
+        summary=label("",15,Color.WHITE);summary.setTextIsSelectable(true);summary.setTypeface(android.graphics.Typeface.MONOSPACE);root.addView(summary);
+        bench.setOnCheckedChangeListener((v,checked)->refresh());
+        start.setOnClickListener(v->begin());
+        stop.setOnClickListener(v->{stopping=true;status.setText("Leállítás folyamatban...");});
+        save.setOnClickListener(v->{
+            if(running||!capture.exists())return;
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"Velociraptor_CAN_RX_"+System.currentTimeMillis()+".csv");
+            try{startActivityForResult(i,EXPORT);}catch(Exception e){status.setText(e.toString());}
         });
-        root.addView(importDb);
-        dbStatus=label(dbFile().exists()?"Offline DB: importálva":"Offline DB: nincs importálva",15,Color.WHITE);
-        root.addView(dbStatus);
-        LinearLayout inputs=new LinearLayout(this);
-        inputs.setOrientation(LinearLayout.HORIZONTAL);
-        latitude=field("Szélesség","47.387755");
-        longitude=field("Hosszúság","19.215512");
-        bearing=field("Irány (°)","222");
-        for(EditText f:new EditText[]{latitude,longitude,bearing}) inputs.addView(f,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-        root.addView(label("Szélesség / hosszúság / haladási irány (°)",14,Color.WHITE));
-        root.addView(inputs);
-        lookupButton=new Button(this);
-        lookupButton.setText("KÉZI PRÓBAPOZÍCIÓ LEKÉRDEZÉSE");
-        lookupButton.setOnClickListener(v -> lookup());
-        root.addView(lookupButton);
-        lookupStatus=label("Itt jelenik meg a kiválasztott útszakasz, limit és adatforrás.",15,Color.WHITE);
-        lookupStatus.setTextIsSelectable(true);
-        root.addView(lookupStatus);
-        scan = new Button(this);
-        scan.setText("UCAN ELLENŐRZÉSE");
-        scan.setOnClickListener(v -> runScan(true));
-        root.addView(scan);
-        disconnected = new CheckBox(this);
-        disconnected.setText("A CAN-H és CAN-L fizikailag nincs bekötve");
-        disconnected.setTextColor(Color.WHITE);
-        root.addView(disconnected);
-        loop = new Button(this);
-        loop.setText("OFFLINE EREDMÉNY BELSŐ LOOPBACK TESZTJE");
-        loop.setEnabled(false);
-        disconnected.setOnCheckedChangeListener((button, checked) -> loop.setEnabled(checked && !running && lookupResult!=null));
-        loop.setOnClickListener(v -> {
-            if (disconnected.isChecked()) runScan(false, true);
-        });
-        root.addView(loop);
-        android.text.TextWatcher invalidate = new android.text.TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){
-                lookupResult=null;
-                loop.setEnabled(false);
-                lookupStatus.setText("Módosult próbapozíció – kérdezd le újra.");
-            }
-            public void afterTextChanged(android.text.Editable s){}
-        };
-        latitude.addTextChangedListener(invalidate);longitude.addTextChangedListener(invalidate);bearing.addTextChangedListener(invalidate);
-        results = new LinearLayout(this);
-        results.setOrientation(LinearLayout.VERTICAL);
-        root.addView(results);
-        log = label("", 13, Color.rgb(165, 190, 211));
-        log.setTypeface(Typeface.MONOSPACE);
-        log.setTextIsSelectable(true);
-        root.addView(log);
-        Button copy = new Button(this);
-        copy.setText("JELENTÉS MÁSOLÁSA");
-        copy.setOnClickListener(v -> {
-            StringBuilder sb = new StringBuilder("Velociraptor Offline Metadata 0.5\n");
-            for (int i=0; i<results.getChildCount(); i++) {
-                sb.append(((TextView) results.getChildAt(i)).getText()).append("\n");
-            }
-            sb.append(dbStatus.getText()).append("\n").append(lookupStatus.getText()).append("\n").append(log.getText());
-            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("UCAN USB report", sb.toString()));
-            Toast.makeText(this, "Másolva", Toast.LENGTH_SHORT).show();
-        });
-        root.addView(copy);
         setContentView(scroll);
-        IntentFilter filter = new IntentFilter(USB_PERMISSION);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(receiver, filter);
-        receiverRegistered = true;
-        runScan(false);
+        IntentFilter f=new IntentFilter(PERMISSION);f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);
+        registered=true;
+        refresh();
     }
-
-    private boolean isAdapter(UsbDevice d) {
-        return (d.getVendorId()==0x1d50 && d.getProductId()==0x606f)
-            || (d.getVendorId()==0x1209 && d.getProductId()==0x2323);
+    private TextView label(String t,int size,int color){
+        TextView v=new TextView(this);v.setText(t);v.setTextSize(size);v.setTextColor(color);v.setPadding(0,8,0,8);return v;
     }
-    private UsbDevice findPermittedAdapter() {
-        if (manager == null) return null;
-        for (UsbDevice d : manager.getDeviceList().values())
-            if (isAdapter(d) && manager.hasPermission(d)) return d;
-        return null;
+    private Spinner spinner(String[] options){
+        Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,options);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;
     }
-    private void runScan(boolean askPermission) { runScan(askPermission, false); }
-    private void runScan(boolean askPermission, boolean loopTest) {
-        if (running) return;
-        if (loopTest && (!disconnected.isChecked() || lookupResult==null)) return;
-        results.removeAllViews(); log.setText("");
-        row("USB Host", getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST) ? "OK" : "Nincs deklarálva", getPackageManager().hasSystemFeature(PackageManager.FEATURE_USB_HOST) ? green : amber);
-        if (manager == null) { row("USB Manager", "Nem elérhető", amber); return; }
-        UsbDevice adapter = null;
-        int matches = 0;
-        StringBuilder text = new StringBuilder("Android " + Build.VERSION.RELEASE + " / API " + Build.VERSION.SDK_INT + "\nUSB eszközök:\n");
-        for (UsbDevice d : manager.getDeviceList().values()) {
-            text.append(String.format(Locale.US, "%04X:%04X  %s\n", d.getVendorId(), d.getProductId(), d.getDeviceName()));
-            if (isAdapter(d)) { adapter = d; matches++; }
-        }
-        log.setText(text.toString());
-        if (matches == 0) { row("UCAN", "Nem található – dugd be, majd ellenőrizd újra", amber); return; }
-        if (matches > 1) { row("UCAN", "Több adapter – csak egy maradjon bedugva", amber); return; }
-        row("UCAN", String.format(Locale.US, "OK  %04X:%04X", adapter.getVendorId(), adapter.getProductId()), green);
-        for (int i=0;i<adapter.getInterfaceCount();i++) {
-            UsbInterface u=adapter.getInterface(i);
-            append(String.format(Locale.US,"Interface %d  class %02X\n",u.getId(),u.getInterfaceClass()));
-            for(int j=0;j<u.getEndpointCount();j++) {
-                UsbEndpoint ep=u.getEndpoint(j);
-                append(String.format(Locale.US,"  EP %02X  type %d  max %d bytes\n",ep.getAddress(),ep.getType(),ep.getMaxPacketSize()));
+    private UsbDevice findAdapter(){
+        if(manager==null)return null;
+        UsbDevice found=null;
+        for(UsbDevice d:manager.getDeviceList().values()){
+            if(d.getVendorId()==0x1d50&&d.getProductId()==0x606f){
+                if(found!=null)return null;found=d;
             }
         }
-        if (!manager.hasPermission(adapter)) {
-            row("USB engedély", "Engedély szükséges – először UCAN ELLENŐRZÉSE", amber);
-            if (askPermission) {
-                try {
-                    Intent intent = new Intent(USB_PERMISSION).setPackage(getPackageName());
-                    PendingIntent pi=PendingIntent.getBroadcast(this, 0, intent,
-                            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT>=31 ? PendingIntent.FLAG_MUTABLE : 0));
-                    manager.requestPermission(adapter, pi);
-                } catch (RuntimeException e) { row("Engedélykérés", e.toString(), amber); }
-            }
+        return found;
+    }
+    private void refresh(){
+        start.setEnabled(!running&&bench.isChecked());
+        stop.setEnabled(running);
+        save.setEnabled(!running&&capture.exists()&&capture.length()>0);
+        bench.setEnabled(!running);bitrate.setEnabled(!running);duration.setEnabled(!running);
+    }
+    private void begin(){
+        if(running||!bench.isChecked())return;
+        UsbDevice d=findAdapter();
+        if(d==null){status.setText("Pontosan egy 1D50:606F UCAN szükséges.");return;}
+        if(!manager.hasPermission(d)){
+            Intent i=new Intent(PERMISSION).setPackage(getPackageName());
+            PendingIntent pi=PendingIntent.getBroadcast(this,0,i,PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0));
+            try{manager.requestPermission(d,pi);}catch(Exception e){status.setText(e.toString());}
             return;
         }
-        row("USB engedély", "OK", green);
-        UsbInterface selected=null;
-        for (int i=0;i<adapter.getInterfaceCount();i++) {
-            UsbInterface u=adapter.getInterface(i);
-            boolean in=false,out=false;
-            for (int j=0;j<u.getEndpointCount();j++) {
-                UsbEndpoint ep=u.getEndpoint(j);
-                if(ep.getType()==UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                    if(ep.getDirection()==UsbConstants.USB_DIR_IN) in=true;
-                    else out=true;
+        int rate=new int[]{125000,250000,500000,1000000}[bitrate.getSelectedItemPosition()];
+        int seconds=new int[]{10,30,60}[duration.getSelectedItemPosition()];
+        capture.delete();summary.setText("");stopping=false;running=true;refresh();
+        status.setText("UCAN konfigurálása...");
+        worker.execute(()->measure(d,rate,seconds));
+    }
+    private static byte[] words(int... values){
+        ByteBuffer b=ByteBuffer.allocate(4*values.length).order(ByteOrder.LITTLE_ENDIAN);
+        for(int v:values)b.putInt(v);return b.array();
+    }
+    private static void write(UsbDeviceConnection c,UsbInterface i,int req,int value,byte[] data)throws IOException{
+        if(c.controlTransfer(0x41,req,value,i.getId(),data,data.length,1000)!=data.length)throw new IOException("USB konfiguráció sikertelen, kérés="+req);
+    }
+    private static byte[] read(UsbDeviceConnection c,UsbInterface i,int req,int value,int size)throws IOException{
+        byte[] b=new byte[size];
+        if(c.controlTransfer(0xC1,req,value,i.getId(),b,size,1000)!=size)throw new IOException("USB lekérdezés sikertelen, kérés="+req);
+        return b;
+    }
+    private static final class Stat {
+        long count,first,last;
+        String data="";
+        void add(long t,String payload){if(count++==0)first=t;last=t;data=payload;}
+    }
+    private static String hex(byte[] b,int offset,int len){
+        final char[] chars="0123456789ABCDEF".toCharArray();
+        StringBuilder s=new StringBuilder(len*3);
+        for(int k=0;k<len;k++){int v=b[offset+k]&255;if(k>0)s.append(' ');s.append(chars[v>>>4]).append(chars[v&15]);}
+        return s.toString();
+    }
+    private static String table(TreeMap<String,Stat> stats,long frames,long errors,long rejected,long elapsed){
+        StringBuilder s=new StringBuilder(String.format(Locale.US,"Idő: %.1f s | RX: %d | ID-k: %d | hibakeret: %d | egyéb: %d\n",elapsed/1000.0,frames,stats.size(),errors,rejected));
+        s.append("ID         RX db    átlag ms  utolsó adat\n");
+        for(Map.Entry<String,Stat> e:stats.entrySet()){
+            Stat a=e.getValue();
+            String period=a.count>1?String.format(Locale.US,"%.1f",(a.last-a.first)/1000.0/(a.count-1)):"-";
+            s.append(String.format(Locale.US,"%-9s %7d %10s  %s\n",e.getKey(),a.count,period,a.data));
+        }
+        return s.toString();
+    }
+    private void measure(UsbDevice d,int rate,int seconds){
+        UsbDeviceConnection conn=null;UsbInterface iface=null;UsbEndpoint in=null;
+        boolean claimed=false,resetNeeded=false,resetOk=true;
+        String result="Mérés befejezve";
+        long frames=0,errors=0,rejected=0,elapsed=0;
+        TreeMap<String,Stat> stats=new TreeMap<>();
+        try{
+            for(int j=0;j<d.getInterfaceCount()&&iface==null;j++){
+                UsbInterface u=d.getInterface(j);
+                if(u.getInterfaceClass()!=UsbConstants.USB_CLASS_VENDOR_SPEC)continue;
+                for(int k=0;k<u.getEndpointCount();k++){
+                    UsbEndpoint e=u.getEndpoint(k);
+                    if(e.getType()==UsbConstants.USB_ENDPOINT_XFER_BULK&&e.getDirection()==UsbConstants.USB_DIR_IN&&e.getMaxPacketSize()>=20){iface=u;in=e;break;}
                 }
             }
-            if(in && out && u.getInterfaceClass()==UsbConstants.USB_CLASS_VENDOR_SPEC) { selected=u; break; }
-        }
-        if (selected==null) { row("USB interfész","Nem található gs_usb bulk interfész",amber); return; }
-        row("USB interfész","OK – bulk IN és OUT",green);
-        final UsbDevice device=adapter;
-        final UsbInterface iface=selected;
-        final OfflineReplay.Result snapshot=loopTest?lookupResult:null;
-        busy(true);
-        worker.execute(() -> probe(device, iface, snapshot));
-    }
-
-    private void probe(UsbDevice device, UsbInterface iface, OfflineReplay.Result snapshot) {
-        UsbDeviceConnection conn=null;
-        boolean claimed=false;
-        try {
-            conn=manager.openDevice(device);
-            if(conn==null) { post("USB kapcsolat","Megnyitás sikertelen",amber); return; }
-            post("USB kapcsolat","OK",green);
-            // Do not forcibly detach any OS driver.
+            if(iface==null)throw new IOException("Nincs megfelelő UCAN vételi interfész.");
+            conn=manager.openDevice(d);
+            if(conn==null)throw new IOException("USB megnyitása sikertelen.");
             claimed=conn.claimInterface(iface,false);
-            if(!claimed) { post("USB interfész foglalása","Sikertelen – más driver használhatja",amber); return; }
-            post("USB interfész foglalása","OK",green);
-            byte[] config=new byte[12];
-            // gs_usb GET_DEVICE_CONFIG, IN vendor/interface request only.
-            // No SET_MODE, host format write, bit timing, or bulk transfer.
-            int len=conn.controlTransfer(0xC1,5,1,iface.getId(),config,config.length,1500);
-            if(len!=12) { post("CandleLight kommunikáció","GET_DEVICE_CONFIG nem teljes: "+len+" bájt",amber); return; }
-            ByteBuffer bb=ByteBuffer.wrap(config).order(ByteOrder.LITTLE_ENDIAN);
-            int channels=(config[3]&0xff)+1;
-            long firmware=(bb.getInt(4) & 0xffffffffL);
-            long hardware=(bb.getInt(8) & 0xffffffffL);
-            post("CandleLight kommunikáció","OK – eszköz válaszolt",green);
-            post("CAN csatornák",Integer.toString(channels),green);
-            post("Firmware / hardware (nyers)",firmware+" / "+hardware,green);
-            StringBuilder hex=new StringBuilder("GET_DEVICE_CONFIG: ");
-            for(byte b: config) hex.append(String.format(Locale.US,"%02X ",b&0xff));
-            runOnUiThread(() -> append(hex+"\n"));
-            if (snapshot!=null) runInternalTest(conn, iface, channels, snapshot);
-        } catch (Exception e) { post("USB hiba",e.toString(),amber); }
-        finally {
-            if(conn!=null) {
-                if(claimed) conn.releaseInterface(iface);
-                conn.close();
+            if(!claimed)throw new IOException("USB interfész foglalása sikertelen.");
+            byte[] config=read(conn,iface,5,1,12);
+            if((config[3]&255)!=0)throw new IOException("Csak egycsatornás adapter támogatott.");
+            ByteBuffer b=ByteBuffer.wrap(read(conn,iface,4,0,40)).order(ByteOrder.LITTLE_ENDIAN);
+            int feature=b.getInt(),clock=b.getInt(),t1min=b.getInt(),t1max=b.getInt(),t2min=b.getInt(),t2max=b.getInt(),sjwmax=b.getInt(),brpmin=b.getInt(),brpmax=b.getInt(),brpinc=b.getInt();
+            if((feature&1)==0)throw new IOException("LISTEN_ONLY nem támogatott – leállítva.");
+            if(clock<=0||t1min<2||t2min<1||t1max<t1min||t2max<t2min||t1max>256||t2max>128||sjwmax<1||brpmin<1||brpmax<brpmin||brpmax>4096||brpinc<1) {
+                if(t1min==1 && t1max>=2 && t1max<=256 && t2min>=1 && t2max>=t2min && t2max<=128 && clock>0 && sjwmax>=1 && brpmin>=1 && brpmax>=brpmin && brpmax<=4096 && brpinc>=1)t1min=2;
+                else throw new IOException("Érvénytelen időzítési képességek.");
             }
-            runOnUiThread(() -> busy(false));
-        }
-    }
-
-    // The test has one fixed purpose: internal silent self-test. No normal-mode
-    // CAN path, no vehicle-specific frames, no periodic send, no arbitrary ID/data.
-    private void runInternalTest(UsbDeviceConnection conn, UsbInterface iface, int channels, OfflineReplay.Result result) throws Exception {
-        if (channels != 1) throw new Exception("Az önteszt egycsatornás UCAN-hoz készült.");
-        UsbEndpoint in = null, out = null;
-        for (int j=0; j<iface.getEndpointCount(); j++) {
-            UsbEndpoint ep = iface.getEndpoint(j);
-            if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                if (ep.getDirection() == UsbConstants.USB_DIR_IN) in = ep;
-                else out = ep;
+            int bt1=0,bt2=0,brp=0;double best=Double.POSITIVE_INFINITY;
+            for(int t1=t1min;t1<=t1max;t1++)for(int t2=t2min;t2<=t2max;t2++){
+                long divisor=(long)rate*(1+t1+t2);
+                if(clock%divisor!=0)continue;
+                int p=(int)(clock/divisor);
+                if(p<brpmin||p>brpmax||(p-brpmin)%brpinc!=0)continue;
+                double score=Math.abs((1.0+t1)/(1+t1+t2)-0.875);
+                if(score<best){best=score;bt1=t1;bt2=t2;brp=p;}
             }
-        }
-        if (in == null || out == null || in.getMaxPacketSize() < 20 || out.getMaxPacketSize() < 20)
-            throw new Exception("Nem megfelelő bulk endpoint.");
-        byte[] caps = new byte[40];
-        int n = conn.controlTransfer(0xC1,4,0,iface.getId(),caps,caps.length,1500);
-        if(n != caps.length) throw new Exception("GET_BT_CONST válasz: "+n+" bájt");
-        ByteBuffer b = ByteBuffer.wrap(caps).order(ByteOrder.LITTLE_ENDIAN);
-        int feature = b.getInt(), clock = b.getInt();
-        int t1min=b.getInt(),t1max=b.getInt(),t2min=b.getInt(),t2max=b.getInt();
-        int sjwmax=b.getInt(), brpmin=b.getInt(), brpmax=b.getInt(), brpinc=b.getInt();
-        post("CAN órajel", clock+" Hz",green);
-        post("Funkciók",String.format(Locale.US,"0x%08X",feature),green);
-        if ((feature & 3) != 3) throw new Exception("A csendes loopback nem támogatott. A teszt leállt.");
-        if (clock<=0 || t1min<1 || t2min<1 || t1max<t1min || t2max<t2min ||
-                t1max>256 || t2max>128 || sjwmax<1 || brpmin<1 ||
-                brpmax<brpmin || brpmax>4096 || brpinc<1)
-            throw new Exception("Érvénytelen időzítési képességek.");
-        // 125 kbit/s is used only for the isolated internal self-test.
-        int target=125000, bt1=0, bt2=0, brp=0;
-        double best=Double.POSITIVE_INFINITY;
-        for (int t1=t1min;t1<=t1max;t1++) for(int t2=t2min;t2<=t2max;t2++) {
-            long divisor=(long)target*(1+t1+t2);
-            if(clock%divisor != 0) continue;
-            int prescaler=(int)(clock/divisor);
-            if(prescaler<brpmin || prescaler>brpmax || (prescaler-brpmin)%brpinc != 0) continue;
-            double score=Math.abs((1.0+t1)/(1.0+t1+t2)-0.875);
-            if(score<best){best=score; bt1=t1;bt2=t2;brp=prescaler;}
-        }
-        if(brp==0) throw new Exception("Nincs megfelelő 125 kbit/s tesztidőzítés.");
-        post("Belső tesztsebesség","125 kbit/s",green);
-        boolean resetNeeded=false;
-        try {
-            writeControl(conn,iface,0,1,words(0x0000beef));
+            if(brp==0)throw new IOException("Nincs pontos bitidőzítés.");
+            write(conn,iface,0,1,words(0x0000beef));
             resetNeeded=true;
-            writeControl(conn,iface,2,0,words(0,0));
-            writeControl(conn,iface,1,0,words(bt1-1,1,bt2,1,brp));
-            // BOTH flags are mandatory. Never fall back to normal or external loopback.
-            writeControl(conn,iface,2,0,words(1,3));
-            post("Csendes loopback","Konfiguráció elfogadva",green);
-            byte[] payload=new byte[8];
-            // Synthetic semantic test packet, deliberately not a Nissan message.
-            Calendar now=Calendar.getInstance();
-            int limit=result.limit>0 && result.limit<=254?result.limit:0;
-            payload[0]='V';payload[1]=5;payload[2]=(byte)limit;
-            payload[3]=(byte)now.get(Calendar.DAY_OF_MONTH);
-            payload[4]=(byte)(now.get(Calendar.MONTH)+1);
-            payload[5]=(byte)now.get(Calendar.HOUR_OF_DAY);
-            payload[6]=(byte)result.roadKind();
-            payload[7]=(byte)result.areaKind();
-            post("Próbaadat", (limit==0?"---":limit+" km/h")+" | "+now.get(Calendar.DAY_OF_MONTH)+"/"+(now.get(Calendar.MONTH)+1)+" "+now.get(Calendar.HOUR_OF_DAY)+" óra",green);
-            post("Adatforrás / road",result.source+" / "+result.roadClass,green);
-            post("Útosztály (próba)",result.roadKindLabel(),green);
-            post("Terület (próba)",result.areaKindLabel(),green);
-            post("Területi forrás",result.areaSource,green);
-            post("Tesztkeret", "Mesterséges formátum – nem járműprotokoll",green);
-            final int testId=0x7ab, echoId=1;
-            byte[] frame=ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(echoId).putInt(testId).put((byte)8).put((byte)0).put((byte)0).put((byte)0)
-                .put(payload).array();
-            int sent=conn.bulkTransfer(out,frame,frame.length,1000);
-            if(sent!=frame.length) throw new Exception("USB OUT: "+sent+" / "+frame.length+" bájt");
-            post("USB OUT","OK – egy mesterséges tesztkeret",green);
-            boolean echo=false, received=false;
-            long deadline=SystemClock.elapsedRealtime()+3500;
-            byte[] buf=new byte[Math.max(64,in.getMaxPacketSize())];
-            while(SystemClock.elapsedRealtime()<deadline && !(echo && received)) {
-                if(Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                int len=conn.bulkTransfer(in,buf,buf.length,250);
-                if(len<20) continue;
-                ByteBuffer rx=ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
-                int tag=rx.getInt(), id=rx.getInt(), dlc=rx.get()&255, ch=rx.get()&255;
-                int flags=rx.get()&255;
-                rx.get();
-                byte[] data=new byte[8];rx.get(data);
-                final String message=String.format(Locale.US,"USB IN %d bytes: tag=%08X, id=%08X, dlc=%d, ch=%d, flags=%02X\n",len,tag,id,dlc,ch,flags);
-                runOnUiThread(() -> append(message));
-                if(id!=testId || dlc!=8 || ch!=0 || !Arrays.equals(data,payload)) continue;
-                if(tag==echoId && !echo) {echo=true;post("TX echo","OK – azonos tesztadat",green);}
-                if(tag==-1 && !received) {received=true;post("Belső RX","OK – azonos tesztadat",green);}
+            write(conn,iface,2,0,words(0,0));
+            write(conn,iface,1,0,words(bt1-1,1,bt2,1,brp));
+            if(stopping)throw new IOException("Mérés megszakítva.");
+            // The one and only start mode is listen-only; no bulk OUT endpoint is used.
+            write(conn,iface,2,0,words(1,1));
+            runOnUiThread(()->status.setText("LISTEN_ONLY • "+rate/1000+" kbit/s • passzív vétel"));
+            long begin=SystemClock.elapsedRealtimeNanos(),lastUI=0;
+            byte[] buf=new byte[in.getMaxPacketSize()];
+            try(BufferedWriter out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(capture),java.nio.charset.StandardCharsets.UTF_8),65536)){
+                out.write("host_elapsed_us,can_id,extended,rtr,dlc,data_hex\n");
+                while(!stopping&&!Thread.currentThread().isInterrupted()&&elapsed<seconds*1000L&&frames<MAX_ROWS){
+                    int n=conn.bulkTransfer(in,buf,buf.length,100);
+                    long us=(SystemClock.elapsedRealtimeNanos()-begin)/1000;elapsed=us/1000;
+                    if(n==20||n==24){
+                        ByteBuffer rx=ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
+                        int tag=rx.getInt(),id=rx.getInt(),dlc=rx.get()&255,ch=rx.get()&255;
+                        rx.get();rx.get();
+                        if(tag!=-1||dlc>8||ch!=0)rejected++;
+                        else if((id&0x20000000)!=0)errors++;
+                        else {
+                            boolean extended=(id&0x80000000)!=0,rtr=(id&0x40000000)!=0;
+                            int identifier=id&(extended?0x1fffffff:0x7ff);
+                            String key=String.format(Locale.US,extended?"%08X":"%03X",identifier)+(rtr?"R":"");
+                            String payload=rtr?"":hex(buf,12,dlc);
+                            Stat a=stats.get(key);if(a==null){a=new Stat();stats.put(key,a);}a.add(us,payload);
+                            frames++;
+                            out.write(us+","+key.replace("R","")+","+(extended?1:0)+","+(rtr?1:0)+","+dlc+","+payload+"\n");
+                        }
+                    }else if(n>0)rejected++;
+                    if(elapsed-lastUI>=1000){lastUI=elapsed;String snapshot=table(stats,frames,errors,rejected,elapsed);runOnUiThread(()->summary.setText(snapshot));}
+                }
             }
-            if(echo && received) post("Önteszt","SIKERES – TX echo és belső RX",green);
-            else post("Önteszt","Részleges / sikertelen – echo="+echo+", RX="+received,amber);
-        } finally {
-            if(resetNeeded) {
-                try { writeControl(conn,iface,2,0,words(0,0)); post("CAN vezérlő","Leállítva",green); }
-                catch(Exception e) {post("CAN vezérlő","Reset nem igazolt – húzd ki az UCAN USB-t",amber);}
+            if(stopping)result="Mérés leállítva";
+            else if(frames>=MAX_ROWS)result="Rögzítési korlát elérve";
+            if(frames==0)result+=" – nem érkezett adat";
+        }catch(Exception e){result="Mérési hiba: "+e.getMessage();}
+        finally{
+            if(conn!=null){
+                if(resetNeeded&&claimed){try{write(conn,iface,2,0,words(0,0));}catch(Exception e){resetOk=false;}}
+                if(claimed)conn.releaseInterface(iface);conn.close();
             }
+            final String message=result+(resetOk?" | CAN leállítva":" | RESET NEM IGAZOLT – húzd ki az UCAN USB-t");
+            final String report=table(stats,frames,errors,rejected,elapsed);
+            runOnUiThread(()->{running=false;status.setText(message);summary.setText(report);refresh();});
         }
-    }
-
-    private static byte[] words(int... values) {
-        ByteBuffer b=ByteBuffer.allocate(values.length*4).order(ByteOrder.LITTLE_ENDIAN);
-        for(int v:values)b.putInt(v);
-        return b.array();
-    }
-    private static void writeControl(UsbDeviceConnection c, UsbInterface i, int request, int value, byte[] payload) throws Exception {
-        int n=c.controlTransfer(0x41,request,value,i.getId(),payload,payload.length,1500);
-        if(n!=payload.length) throw new Exception("USB konfiguráció sikertelen. Kérés="+request+", válasz="+n);
-    }
-
-    private File dbFile(){return new File(getFilesDir(),"speedlimits.db");}
-    private EditText field(String hint,String value){
-        EditText e=new EditText(this);e.setSingleLine(true);e.setText(value);e.setHint(hint);
-        e.setContentDescription(hint);
-        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-        return e;
-    }
-    private void busy(boolean value){
-        running=value;scan.setEnabled(!value);importDb.setEnabled(!value);lookupButton.setEnabled(!value);
-        disconnected.setEnabled(!value);loop.setEnabled(!value && disconnected.isChecked() && lookupResult!=null);
-        latitude.setEnabled(!value);longitude.setEnabled(!value);bearing.setEnabled(!value);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request!=PICK_DB||result!=RESULT_OK||data==null||data.getData()==null||running)return;
+        if(request!=EXPORT||result!=RESULT_OK||data==null||data.getData()==null||running)return;
         final android.net.Uri uri=data.getData();
-        lookupResult=null;
-        lookupStatus.setText("Új adatbázis importálása...");
-        busy(true);
-        worker.execute(() -> {
-            File tmp=new File(getFilesDir(),"speedlimits.import");
-            try {
-                long n=0;
-                try(InputStream in=getContentResolver().openInputStream(uri);
-                    FileOutputStream out=new FileOutputStream(tmp)){
-                    if(in==null)throw new Exception("Az adatbázis nem olvasható.");
-                    byte[] buf=new byte[1024*1024];int k;
-                    long next=32*1024*1024L;
-                    while((k=in.read(buf))!=-1) {
-                        if(Thread.currentThread().isInterrupted())throw new InterruptedException();
-                        out.write(buf,0,k);n+=k;
-                        if(n>=next) {
-                            final long copied=n;
-                            runOnUiThread(() -> dbStatus.setText("Import: "+(copied/1024/1024)+" MiB"));
-                            next+=32*1024*1024L;
-                        }
-                    }
-                    out.getFD().sync();
-                }
-                String schema=OfflineReplay.validate(tmp);
-                if(!tmp.renameTo(dbFile()))throw new Exception("Az új adatbázis nem nevezhető át.");
-                final long size=n;
-                runOnUiThread(() -> {
-                    dbStatus.setText("Offline DB: OK ("+size/1024/1024+" MiB)");
-                    lookupStatus.setText("segments mezők: "+schema);
-                });
-            }catch(Exception e){
-                runOnUiThread(() -> { dbStatus.setText("Import hiba: "+e);lookupStatus.setText(dbFile().exists()?"A korábbi adatbázis megmaradt.":"Nincs érvényes adatbázis."); });
-            }finally{
-                tmp.delete();runOnUiThread(() -> busy(false));
-            }
+        running=true;refresh();
+        worker.execute(()->{
+            String msg;
+            try(InputStream in=new FileInputStream(capture);OutputStream out=getContentResolver().openOutputStream(uri,"w")){
+                if(out==null)throw new IOException("Nem írható fájl.");
+                byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+                msg="CSV mentve";
+            }catch(Exception e){msg="CSV hiba: "+e;}
+            final String m=msg;runOnUiThread(()->{running=false;status.setText(m);refresh();});
         });
     }
-    private void lookup(){
-        if(running)return;
-        lookupResult=null;
-        loop.setEnabled(false);
-        if(!dbFile().exists()){lookupStatus.setText("Először importáld a speedlimits.db fájlt.");return;}
-        final double lat,lon,dir;
-        try{
-            lat=Double.parseDouble(latitude.getText().toString().replace(',','.'));
-            lon=Double.parseDouble(longitude.getText().toString().replace(',','.'));
-            dir=Double.parseDouble(bearing.getText().toString().replace(',','.'));
-        }catch(Exception e){lookupStatus.setText("A próba koordinátái vagy az irány hibás.");return;}
-        busy(true);
-        lookupStatus.setText("Offline lekérdezés...");
-        worker.execute(() -> {
-            try {
-                OfflineReplay.Result r=OfflineReplay.lookup(dbFile(),lat,lon,dir);
-                String detail=String.format(Locale.US,"Próbapozíció: %.6f, %.6f / %.1f°\n",lat,lon,dir)+String.format(Locale.US,"%s | %s\nÚt: %s\nroad (nyers): %s\nForrás: %s\nIllesztési pontszám: %.2f\ncategory: %s\narea: %s\ncarriageway: %s\nconditions: %s\nprovider: %s\nsegments mezők: %s",r.limit>0?r.limit+" km/h":"---",r.status,r.roadName,r.roadClass,r.source,r.score,r.category,r.area,r.carriageway,r.conditions,r.provider,r.schema)+"\nEgységes útosztály: "+r.roadKindLabel()+"\nTerületi besorolás: "+r.areaKindLabel()+"\narea_source: "+r.areaSource;
-                runOnUiThread(() -> {lookupResult=r;lookupStatus.setText(detail);});
-            }catch(Exception e){runOnUiThread(() -> lookupStatus.setText("Lekérdezési hiba: "+e));}
-            finally{runOnUiThread(() -> busy(false));}
-        });
-    }
-
-    private int dp(int x) { return Math.round(x*getResources().getDisplayMetrics().density); }
-    private TextView label(String t,int size,int color) {
-        TextView v=new TextView(this);v.setText(t);v.setTextSize(size);v.setTextColor(color);v.setPadding(0,dp(6),0,dp(6));return v;
-    }
-    private void row(String name,String value,int color) {
-        TextView v=label(name+"  •  "+value,17,color);
-        results.addView(v,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-    private void post(String name,String value,int color) { runOnUiThread(() -> row(name,value,color)); }
-    private void append(String s) { log.append(s); }
-
-    @Override protected void onDestroy() {
-        if(receiverRegistered) unregisterReceiver(receiver);
-        worker.shutdownNow();
-        super.onDestroy();
-    }
+    @Override protected void onStop(){stopping=true;super.onStop();}
+    @Override protected void onDestroy(){stopping=true;if(registered)unregisterReceiver(receiver);worker.shutdownNow();super.onDestroy();}
 }
