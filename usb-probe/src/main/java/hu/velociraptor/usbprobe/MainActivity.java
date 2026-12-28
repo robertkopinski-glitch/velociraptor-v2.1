@@ -24,6 +24,13 @@ public final class MainActivity extends Activity {
     private volatile boolean stopping;
     private boolean running,registered;
     private File capture;
+    private static final int PICK_DB=42;
+    private Button importDb,lookup;
+    private EditText lat,lon,dir;
+    private TextView dbInfo,offlineInfo;
+    private OfflineReplay.Result offline;
+    private String contextColumns=",,,,,,";
+    private File dbFile(){return new File(getFilesDir(),"speedlimits.db");}
     private final int green=Color.rgb(104,221,161),amber=Color.rgb(255,201,111);
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
@@ -44,9 +51,30 @@ public final class MainActivity extends Activity {
         root.setPadding(24,18,24,24);
         root.setBackgroundColor(Color.rgb(12,24,39));
         scroll.addView(root);
-        root.addView(label("VELOCIRAPTOR / CAN MONITOR 0.6",24,Color.WHITE));
-        root.addView(label("Passzív vétel • nincs CAN-adatküldés, nincs GPS vagy adatbázis",15,green));
+        root.addView(label("VELOCIRAPTOR / OFFLINE MONITOR 0.7",24,Color.WHITE));
+        root.addView(label("Offline próbaadat + passzív CAN-vétel • nincs CAN-adatküldés",15,green));
         root.addView(label("Kizárólag fizikailag leválasztott próbapad. A vételhez működő, helyesen lezárt CAN-hálózat szükséges.",15,amber));
+        importDb=new Button(this);importDb.setText("V36 SPEEDLIMITS.DB IMPORTÁLÁSA");root.addView(importDb);
+        dbInfo=label(dbFile().exists()?"Offline DB: importálva":"Offline DB: nincs importálva",15,Color.WHITE);root.addView(dbInfo);
+        root.addView(label("Kézi szélesség / hosszúság / irány (°)",14,Color.WHITE));
+        LinearLayout row=new LinearLayout(this);
+        lat=field("47.387755");lon=field("19.215512");dir=field("222");
+        for(EditText f:new EditText[]{lat,lon,dir})row.addView(f,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(row);
+        lookup=new Button(this);lookup.setText("OFFLINE PRÓBAPOZÍCIÓ");root.addView(lookup);
+        offlineInfo=label("Nincs kiválasztott próbaadat.",16,Color.WHITE);root.addView(offlineInfo);
+        importDb.setOnClickListener(v->{
+            if(running)return;
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            try{startActivityForResult(i,PICK_DB);}catch(Exception e){dbInfo.setText(e.toString());}
+        });
+        lookup.setOnClickListener(v->lookupOffline());
+        android.text.TextWatcher invalidate=new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){offline=null;offlineInfo.setText("Pozíció módosult – új lekérdezés szükséges.");}
+            public void afterTextChanged(android.text.Editable e){}
+        };
+        lat.addTextChangedListener(invalidate);lon.addTextChangedListener(invalidate);dir.addTextChangedListener(invalidate);
         bench=new CheckBox(this);
         bench.setText("A próbapad a járműtől fizikailag leválasztva");bench.setTextColor(Color.WHITE);
         root.addView(bench);
@@ -75,6 +103,52 @@ public final class MainActivity extends Activity {
         registered=true;
         refresh();
     }
+    private EditText field(String s){
+        EditText e=new EditText(this);e.setSingleLine(true);e.setText(s);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        return e;
+    }
+    private void lookupOffline(){
+        if(running)return;
+        offline=null;
+        if(!dbFile().exists()){offlineInfo.setText("Először importáld a DB-t.");return;}
+        final double a,o,d;
+        try{a=Double.parseDouble(lat.getText().toString().replace(',','.'));o=Double.parseDouble(lon.getText().toString().replace(',','.'));d=Double.parseDouble(dir.getText().toString().replace(',','.'));}
+        catch(Exception e){offlineInfo.setText("Hibás próbaadat.");return;}
+        if(!Double.isFinite(a)||!Double.isFinite(o)||!Double.isFinite(d)||Math.abs(a)>90||Math.abs(o)>180){offlineInfo.setText("Érvénytelen koordináta.");return;}
+        running=true;refresh();offlineInfo.setText("Lekérdezés folyamatban...");
+        worker.execute(()->{
+            try {
+                OfflineReplay.Result r=OfflineReplay.lookup(dbFile(),a,o,d);
+                runOnUiThread(()->{
+                    offline=r;
+                    offlineInfo.setText((r.limit>0?r.limit+" km/h":"---")+" | "+r.roadName+"\n"+r.roadKindLabel()+" | "+r.areaKindLabel()+"\nForrás: "+r.source+" / "+r.areaSource+"\nIllesztés: "+String.format(Locale.US,"%.2f",r.score));
+                });
+            }catch(Exception e){runOnUiThread(()->offlineInfo.setText("Offline hiba: "+e));}
+            finally{runOnUiThread(()->{running=false;refresh();});}
+        });
+    }
+    private void importOffline(android.net.Uri uri){
+        offline=null;offlineInfo.setText("Nincs kiválasztott próbaadat.");running=true;refresh();dbInfo.setText("Import folyamatban...");
+        worker.execute(()->{
+            File tmp=new File(getFilesDir(),"speedlimits.import");
+            try{
+                long count=0,next=32L*1024*1024;
+                try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
+                    if(in==null)throw new IOException("Nem olvasható DB.");
+                    byte[] buf=new byte[1024*1024];int n;
+                    while((n=in.read(buf))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();out.write(buf,0,n);count+=n;if(count>=next){final long done=count;runOnUiThread(()->dbInfo.setText("Import: "+done/1048576+" MiB"));next+=32L*1048576;}}
+                    out.getFD().sync();
+                }
+                OfflineReplay.validate(tmp);
+                if(!tmp.renameTo(dbFile()))throw new IOException("Nem sikerült a DB cseréje.");
+                final long size=count;
+                runOnUiThread(()->dbInfo.setText("Offline DB: OK ("+size/1048576+" MiB)"));
+            }catch(Exception e){runOnUiThread(()->dbInfo.setText("DB: "+e));}
+            finally{tmp.delete();runOnUiThread(()->{running=false;refresh();});}
+        });
+    }
+    private static String quoted(String value){return "\""+value.replace("\"","\"\"")+"\"";}
     private TextView label(String t,int size,int color){
         TextView v=new TextView(this);v.setText(t);v.setTextSize(size);v.setTextColor(color);v.setPadding(0,8,0,8);return v;
     }
@@ -94,9 +168,10 @@ public final class MainActivity extends Activity {
     }
     private void refresh(){
         start.setEnabled(!running&&bench.isChecked());
-        stop.setEnabled(running);
+        stop.setEnabled(running&&bench.isChecked());
         save.setEnabled(!running&&capture.exists()&&capture.length()>0);
         bench.setEnabled(!running);bitrate.setEnabled(!running);duration.setEnabled(!running);
+        importDb.setEnabled(!running);lookup.setEnabled(!running);lat.setEnabled(!running);lon.setEnabled(!running);dir.setEnabled(!running);
     }
     private void begin(){
         if(running||!bench.isChecked())return;
@@ -110,6 +185,11 @@ public final class MainActivity extends Activity {
         }
         int rate=new int[]{125000,250000,500000,1000000}[bitrate.getSelectedItemPosition()];
         int seconds=new int[]{10,30,60}[duration.getSelectedItemPosition()];
+        Calendar now=Calendar.getInstance();
+        contextColumns=",,,,,,";
+        if(offline!=null){
+            contextColumns=(offline.limit>0?Integer.toString(offline.limit):"")+","+quoted(offline.roadKindLabel())+","+quoted(offline.areaKindLabel())+","+quoted(offline.areaSource)+","+now.get(Calendar.DAY_OF_MONTH)+","+(now.get(Calendar.MONTH)+1)+","+now.get(Calendar.HOUR_OF_DAY);
+        }
         capture.delete();summary.setText("");stopping=false;running=true;refresh();
         status.setText("UCAN konfigurálása...");
         worker.execute(()->measure(d,rate,seconds));
@@ -197,7 +277,7 @@ public final class MainActivity extends Activity {
             long begin=SystemClock.elapsedRealtimeNanos(),lastUI=0;
             byte[] buf=new byte[in.getMaxPacketSize()];
             try(BufferedWriter out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(capture),java.nio.charset.StandardCharsets.UTF_8),65536)){
-                out.write("host_elapsed_us,can_id,extended,rtr,dlc,data_hex\n");
+                out.write("host_elapsed_us,can_id,extended,rtr,dlc,data_hex,offline_limit_kmh,offline_road_kind,offline_area_kind,offline_area_source,offline_day,offline_month,offline_hour\n");
                 while(!stopping&&!Thread.currentThread().isInterrupted()&&elapsed<seconds*1000L&&frames<MAX_ROWS){
                     int n=conn.bulkTransfer(in,buf,buf.length,100);
                     long us=(SystemClock.elapsedRealtimeNanos()-begin)/1000;elapsed=us/1000;
@@ -214,7 +294,7 @@ public final class MainActivity extends Activity {
                             String payload=rtr?"":hex(buf,12,dlc);
                             Stat a=stats.get(key);if(a==null){a=new Stat();stats.put(key,a);}a.add(us,payload);
                             frames++;
-                            out.write(us+","+key.replace("R","")+","+(extended?1:0)+","+(rtr?1:0)+","+dlc+","+payload+"\n");
+                            out.write(us+","+key.replace("R","")+","+(extended?1:0)+","+(rtr?1:0)+","+dlc+","+payload+","+contextColumns+"\n");
                         }
                     }else if(n>0)rejected++;
                     if(elapsed-lastUI>=1000){lastUI=elapsed;String snapshot=table(stats,frames,errors,rejected,elapsed);runOnUiThread(()->summary.setText(snapshot));}
@@ -236,7 +316,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request!=EXPORT||result!=RESULT_OK||data==null||data.getData()==null||running)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null||running)return;
+        if(request==PICK_DB){importOffline(data.getData());return;}
+        if(request!=EXPORT)return;
         final android.net.Uri uri=data.getData();
         running=true;refresh();
         worker.execute(()->{
