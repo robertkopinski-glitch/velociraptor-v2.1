@@ -218,15 +218,14 @@ public class NissanTsrCanSender {
         byte[] data = new byte[8]; // 20 bájtos gs_host_frame-hez 8 bájt kell, DLC=6 miatt csak az első 6 megy ki
 
         if (speedKmh > 0) {
-            int tens = Math.min(15, speedKmh / 10);
-            data[0] = (byte) ((tens << 4) | 0x0C); // pl. 50 -> 0x5C, 90 -> 0x9C, 130 -> 0xDC
-            data[3] = (byte) 0xD4;                 // Érvényes úttípus
+            data[0] = encodeSpeedKmh(speedKmh);
+            data[3] = (byte) 0xD4; // Érvényes úttípus
         } else {
-            data[0] = (byte) 0x00;                 // Nincs adat
-            data[3] = (byte) 0xD6;                 // Ismeretlen szakasz státusz
+            data[0] = (byte) 0x00; // Nincs adat
+            data[3] = (byte) 0xD6; // Ismeretlen szakasz státusz
         }
 
-        // D1-D2: Időbélyeg (a logolt fix érték vagy aktuális óra/nap alapján)
+        // D1-D2: Időbélyeg
         data[1] = (byte) 0xCB;
         data[2] = (byte) 0xF2;
 
@@ -239,10 +238,28 @@ public class NissanTsrCanSender {
         return data;
     }
 
-    private static byte[] words(int... values) {
-        ByteBuffer b = ByteBuffer.allocate(values.length * 4).order(ByteOrder.LITTLE_ENDIAN);
-        for (int v : values) b.putInt(v);
-        return b.array();
+    private static byte encodeSpeedKmh(int speedKmh) {
+        switch (speedKmh) {
+            case 5:   return (byte) 0x0C;
+            case 10:  return (byte) 0x1C;
+            case 20:  return (byte) 0x2C;
+            case 30:  return (byte) 0x3C;
+            case 40:  return (byte) 0x4C;
+            case 50:  return (byte) 0x5C;
+            case 60:  return (byte) 0x6C;
+            case 70:  return (byte) 0x7C;
+            case 80:  return (byte) 0x8C;
+            case 90:  return (byte) 0x9C;
+            case 100: return (byte) 0xAC;
+            case 110: return (byte) 0xBC;
+            case 120: return (byte) 0xCC;
+            case 130: return (byte) 0xD4;
+            case 140: return (byte) 0xDC;
+            default:
+                // Egyéb köztes értékek (pl. 15, 25, 45) közelítése tízesekre
+                int roundedTens = Math.min(12, Math.max(0, Math.round(speedKmh / 10.0f)));
+                return (byte) ((roundedTens << 4) | 0x0C);
+        }
     }
 
     private static void writeControl(UsbDeviceConnection c, UsbInterface i, int request, int value, byte[] payload) throws Exception {
