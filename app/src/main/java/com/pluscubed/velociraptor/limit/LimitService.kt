@@ -59,7 +59,8 @@ class LimitService : LifecycleService() {
     private var lastLocationWithSpeed: Location? = null
     private var lastLocationWithFetchAttempt: Location? = null
 
-    private var speedingStartTimestamp: Long = -1
+    private val displayWarning = DisplaySpeedWarning()
+    private var renderedLimitKmh = -1
     private var limitFetcher: LimitFetcher? = null
 
     private var isRunning: Boolean = false
@@ -334,8 +335,8 @@ class LimitService : LifecycleService() {
                         null
                     }
 
-                    // Keep the grace period purely visual: alerts use the latest
-                    // confirmed match rather than a potentially stale speed limit.
+                    // Keep the original offline grace. The warning follows the same
+                    // presentation snapshot as the sign, independently of CAN TX.
                     if (limitResponse.error != null) {
                         displayState.reset()
                     } else {
@@ -443,12 +444,15 @@ class LimitService : LifecycleService() {
         val speedLimit = TsrDisplayState.selectDisplayLimit(
             enabled, tsrKmh, displayState.displayedLimit
         )
-        val text = if (speedLimit > 0 && !isLimitHidden) convertToUiSpeed(speedLimit).toString() else "--"
+        renderedLimitKmh = if (speedLimit > 0 && !isLimitHidden) speedLimit else -1
+        val text = if (renderedLimitKmh > 0) convertToUiSpeed(renderedLimitKmh).toString() else "--"
         if (force || text != lastRenderedLimitText) {
             speedLimitView?.setLimit(text)
             SpeedLimitWidget.publish(this, text)
             lastRenderedLimitText = text
         }
+        // Refresh alert even when only the received TSR result changes.
+        updateDisplayWarning(lastLocationWithSpeed)
     }
 
     private fun updateSpeedometer(location: Location?) {
@@ -464,51 +468,36 @@ class LimitService : LifecycleService() {
         val speedometerPercentage =
             (kmhSpeed.toFloat() / 240 * 100).roundToInt()
 
-        val percentToleranceFactor =
-            1 + PrefUtils.getSpeedingPercent(this).toFloat() / 100
-
-        val constantTolerance =
-            PrefUtils.getSpeedingConstant(this)
-
-        val currentSpeedLimit = getCurrentSpeedLimit()
-
-        val percentToleratedLimit =
-            (currentSpeedLimit * percentToleranceFactor).toInt()
-
-        val warningLimit = if (PrefUtils.getToleranceMode(this)) {
-            percentToleratedLimit + constantTolerance
-        } else {
-            percentToleratedLimit.coerceAtMost(
-                currentSpeedLimit + constantTolerance
-            )
-        }
-
-        if (currentSpeedLimit != -1 && kmhSpeed > warningLimit) {
-            speedLimitView?.setSpeeding(true)
-
-            val currentTimeMillis = System.currentTimeMillis()
-            val beepEnabled = PrefUtils.isBeepAlertEnabled(this)
-
-            if (speedingStartTimestamp == -1L) {
-                speedingStartTimestamp = currentTimeMillis
-            } else if (
-                currentTimeMillis > speedingStartTimestamp + 2000L &&
-                beepEnabled
-            ) {
-                Utils.playBeeps()
-                speedingStartTimestamp = java.lang.Long.MAX_VALUE - 2000L
-            }
-        } else {
-            speedLimitView?.setSpeeding(false)
-            speedingStartTimestamp = -1
-        }
-
         speedLimitView?.setSpeed(
             convertToUiSpeed(kmhSpeed),
             speedometerPercentage
         )
 
         lastLocationWithSpeed = location
+        updateDisplayWarning(location)
+    }
+
+    // Only the rendered limit snapshot is used here, never the CAN TX input.
+    private fun updateDisplayWarning(location: Location?) {
+        val ageNs = if (location != null) {
+            SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
+        } else Long.MAX_VALUE
+        val speedKmh = if (location != null && location.hasSpeed()
+            && ageNs in 0L..3_000_000_000L && location.speed.isFinite() && location.speed >= 0f) {
+            (location.speed.toDouble() * 60.0 * 60.0 / 1000).roundToInt()
+        } else -1
+
+        val beep = displayWarning.update(
+            renderedLimitKmh,
+            speedKmh,
+            PrefUtils.getSpeedingPercent(this),
+            PrefUtils.getSpeedingConstant(this),
+            PrefUtils.getToleranceMode(this),
+            PrefUtils.isBeepAlertEnabled(this),
+            SystemClock.elapsedRealtime()
+        )
+        speedLimitView?.setSpeeding(displayWarning.isSpeeding())
+        if (beep) Utils.playBeeps()
     }
 
     private fun getCurrentSpeedLimit() =
@@ -569,6 +558,8 @@ class LimitService : LifecycleService() {
     private fun onStop() {
         displayHandler.removeCallbacks(tsrDisplayRefresh)
         lastRenderedLimitText = null
+        renderedLimitKmh = -1
+        displayWarning.reset()
         speedLimitJob?.cancel()
         unregisterUsbReceiver()
         disconnectUcan()
