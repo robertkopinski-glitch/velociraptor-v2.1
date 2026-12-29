@@ -74,6 +74,7 @@ class LimitService : LifecycleService() {
     private var usbConnection: UsbDeviceConnection? = null
     private var usbInterface: UsbInterface? = null
     private var usbReceiverRegistered = false
+    private var lastUcanConnectAttemptMs = 0L
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -406,6 +407,14 @@ class LimitService : LifecycleService() {
          debug.contains("Külterület", ignoreCase = true) -> false
          else -> effectiveSpeed in 1..50
      }
+             if (!canSender.isRunning) {
+            val nowMs = SystemClock.elapsedRealtime()
+            if (nowMs - lastUcanConnectAttemptMs > 5000L) {
+                lastUcanConnectAttemptMs = nowMs
+                connectUcanIfAvailable()
+            }
+        }
+
      canSender.updateSpeedLimit(effectiveSpeed, isUrban)
 
         displayHandler.removeCallbacks(expireDisplay)
