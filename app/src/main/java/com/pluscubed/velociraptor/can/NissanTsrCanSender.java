@@ -261,6 +261,11 @@ public class NissanTsrCanSender {
                 return (byte) ((roundedTens << 4) | 0x0C);
         }
     }
+    private static byte[] words(int... values) {
+        ByteBuffer b = ByteBuffer.allocate(values.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int v : values) b.putInt(v);
+        return b.array();
+    }
 
     private static void writeControl(UsbDeviceConnection c, UsbInterface i, int request, int value, byte[] payload) throws Exception {
         int n = c.controlTransfer(0x41, request, value, i.getId(), payload, payload.length, 1500);
