@@ -183,4 +183,5 @@
     <string name="agama_position_unlocked_description">Open AGAMA and drag the floating sign to its chosen position. Then return here and enable this setting to lock it. Other apps keep their own freely movable position.</string>
     <string name="instruments_horizontal">Side-by-side instruments</string>
     <string name="instruments_reversed">Reverse instrument order</string>
+    <string name="tsr_display_priority">Prefer factory TSR on display</string>
 </resources>

@@ -78,4 +78,5 @@ Fejlesztette: <b>Daniel Ciao</b><br/>
     <string name="agama_position_unlocked_description">Nyisd meg az AGAMA-t, és húzd a lebegő táblát a kívánt helyre. Utána térj vissza ide, és kapcsold be ezt a beállítást a pozíció rögzítéséhez. Más alkalmazásokban a tábla saját helye továbbra is szabadon mozgatható.</string>
     <string name="instruments_horizontal">Műszerek egymás mellett</string>
     <string name="instruments_reversed">Műszerek sorrendjének felcserélése</string>
+    <string name="tsr_display_priority">Gyári TSR elsőbbsége a kijelzésnél</string>
 </resources>

@@ -36,6 +36,7 @@ class SettingsActivity : AppCompatActivity() {
         private const val MENU_IMPORT_DATABASE = 9101
         private const val REQUEST_IMPORT_DATABASE = 9102
         private const val MENU_AGAMA_POSITION = 9103
+        private const val MENU_TSR_DISPLAY = 9104
     }
 
     private val permissionsFragment = PermissionsFragment()
@@ -160,6 +161,11 @@ class SettingsActivity : AppCompatActivity() {
             .setChecked(PrefUtils.isAgamaPositionLocked(this))
             .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
 
+        menu.add(Menu.NONE, MENU_TSR_DISPLAY, Menu.NONE, R.string.tsr_display_priority)
+            .setCheckable(true)
+            .setChecked(PrefUtils.isTsrDisplayEnabled(this))
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+
         return true
     }
 
@@ -168,6 +174,13 @@ class SettingsActivity : AppCompatActivity() {
 
             MENU_IMPORT_DATABASE -> {
                 showDatabaseDialog()
+                return true
+            }
+
+            MENU_TSR_DISPLAY -> {
+                val enabled = !PrefUtils.isTsrDisplayEnabled(this)
+                PrefUtils.setTsrDisplayEnabled(this, enabled)
+                item.isChecked = enabled
                 return true
             }
 

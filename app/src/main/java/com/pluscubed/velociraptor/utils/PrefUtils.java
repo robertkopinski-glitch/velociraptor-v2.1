@@ -29,6 +29,7 @@ public abstract class PrefUtils {
     private static final String PREF_OPACITY = "pref_opacity";
     private static final String PREF_SPEEDOMETER = "pref_speedometer";
     private static final String PREF_LIMITS = "pref_limits";
+    private static final String PREF_TSR_DISPLAY = "pref_tsr_display";
     private static final String PREF_BEEP = "pref_beep";
     private static final String PREF_DEBUGGING = "pref_debugging";
     private static final String PREF_APPS = "pref_apps";
@@ -189,6 +190,14 @@ public abstract class PrefUtils {
 
     public static void setShowSpeedometer(Context context, boolean show) {
         edit(context).putBoolean(PREF_SPEEDOMETER, show).apply();
+    }
+
+    public static boolean isTsrDisplayEnabled(Context context) {
+        return getSharedPreferences(context).getBoolean(PREF_TSR_DISPLAY, false);
+    }
+
+    public static void setTsrDisplayEnabled(Context context, boolean enabled) {
+        edit(context).putBoolean(PREF_TSR_DISPLAY, enabled).apply();
     }
 
     public static boolean getShowLimits(Context context) {

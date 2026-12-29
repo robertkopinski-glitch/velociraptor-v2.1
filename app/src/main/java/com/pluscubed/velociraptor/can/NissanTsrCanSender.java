@@ -29,7 +29,7 @@ public class NissanTsrCanSender {
     private volatile long lastTxEchoTime = 0L;
 
     // Diagnosztika: a TSR modulból (0x4CD) visszaolvasott érték
-    private volatile int activeClusterSpeedKmh = 0;
+    private volatile TsrDisplayState displayTsr = new TsrDisplayState();
     private volatile boolean isCameraSourceActive = false;
 
     public void updateSpeedLimit(int speedKmh, boolean isUrban) {
@@ -38,7 +38,7 @@ public class NissanTsrCanSender {
     }
 
     public int getActiveClusterSpeedKmh() {
-        return activeClusterSpeedKmh;
+        return running.get() ? displayTsr.speedAt(SystemClock.elapsedRealtime()) : 0;
     }
 
     public boolean isCameraSourceActive() {
@@ -120,6 +120,10 @@ public class NissanTsrCanSender {
         final UsbEndpoint epIn = in;
         final UsbEndpoint epOut = out;
 
+        // A new receive-only cache for each connection; old RX threads cannot refresh it.
+        final TsrDisplayState rxDisplay = new TsrDisplayState();
+        displayTsr = rxDisplay;
+
         // 4. Folyamatos RX / TX-echo ürítő szál (megakadályozza a puffer megtelését)
         rxThread = new Thread(() -> {
             byte[] buf = new byte[Math.max(64, epIn.getMaxPacketSize())];
@@ -143,9 +147,8 @@ public class NissanTsrCanSender {
                 }
 
                 // Opcionális: TSR modul kimenetének (0x4CD) figyelése
-                if (tag == -1 && (id & 0x1FFFFFFF) == CAN_ID_TSR_OUT && dlc >= 2) {
-                    int rawSpd = data[0] & 0xFF;
-                    activeClusterSpeedKmh = (rawSpd > 1) ? (rawSpd - 1) : 0;
+                if (tag == -1 && id == CAN_ID_TSR_OUT && dlc == 5) {
+                    rxDisplay.acceptRaw(data[0] & 0xFF, SystemClock.elapsedRealtime());
                     isCameraSourceActive = ((data[1] & 0x01) != 0);
                 }
             }

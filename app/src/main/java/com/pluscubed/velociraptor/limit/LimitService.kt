@@ -38,6 +38,7 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
 import com.pluscubed.velociraptor.can.NissanTsrCanSender
+import com.pluscubed.velociraptor.can.TsrDisplayState
 import kotlinx.coroutines.*
 import timber.log.Timber
 import java.util.*
@@ -69,6 +70,15 @@ class LimitService : LifecycleService() {
     private val displayState = LimitDisplayState()
     private val displayHandler = Handler(Looper.getMainLooper())
     private val expireDisplay: Runnable = Runnable { updateLimitView() }
+    private var lastRenderedLimitText: String? = null
+    // Independent main-thread UI refresh. Does not call updateLimitView or TX.
+    private val tsrDisplayRefresh = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            renderLimitOnly(force = false)
+            displayHandler.postDelayed(this, 250L)
+        }
+    }
         // --- Nissan Qashqai J11 CAN2 (UCAN) integráció ---
     private val canSender = NissanTsrCanSender()
     private var usbConnection: UsbDeviceConnection? = null
@@ -193,6 +203,7 @@ class LimitService : LifecycleService() {
         if (isRunning) return START_STICKY
 
         isRunning = true
+        displayHandler.post(tsrDisplayRefresh)
 
         debuggingRequestInfo = ""
 
@@ -397,9 +408,7 @@ class LimitService : LifecycleService() {
             updateSpeedometer(lastLocationWithSpeed)
         }
         val speedLimit = displayState.displayedLimit
-        val text = if (speedLimit > 0 && !isLimitHidden) convertToUiSpeed(speedLimit).toString() else "--"
-        speedLimitView?.setLimit(text)
-        SpeedLimitWidget.publish(this, text)
+        renderLimitOnly(force = true)
              val effectiveSpeed = if (speedLimit > 0 && !isLimitHidden) speedLimit else 0
      val debug = currentLimitResponse?.debugInfo ?: ""
      val isUrban = when {
@@ -424,6 +433,21 @@ class LimitService : LifecycleService() {
                 displayHandler.postDelayed(expireDisplay,
                     (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
             }
+        }
+    }
+
+    // This is the only TSR consumer. Offline displayState and TX inputs are never changed here.
+    private fun renderLimitOnly(force: Boolean) {
+        val enabled = PrefUtils.isTsrDisplayEnabled(this)
+        val tsrKmh = if (enabled) canSender.getActiveClusterSpeedKmh() else 0
+        val speedLimit = TsrDisplayState.selectDisplayLimit(
+            enabled, tsrKmh, displayState.displayedLimit
+        )
+        val text = if (speedLimit > 0 && !isLimitHidden) convertToUiSpeed(speedLimit).toString() else "--"
+        if (force || text != lastRenderedLimitText) {
+            speedLimitView?.setLimit(text)
+            SpeedLimitWidget.publish(this, text)
+            lastRenderedLimitText = text
         }
     }
 
@@ -543,6 +567,8 @@ class LimitService : LifecycleService() {
     }
 
     private fun onStop() {
+        displayHandler.removeCallbacks(tsrDisplayRefresh)
+        lastRenderedLimitText = null
         speedLimitJob?.cancel()
         unregisterUsbReceiver()
         disconnectUcan()
